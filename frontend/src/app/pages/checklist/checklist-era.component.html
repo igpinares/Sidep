@@ -5,10 +5,17 @@
       <p class="text-sm">Cargando checklist ERA…</p>
     </div>
   } @else {
-    <a routerLink="/" class="sid-back-link mb-3">
-      <lucide-icon name="arrow-left" class="h-4 w-4" [size]="16" color="currentColor"></lucide-icon>
-      Volver al inicio
-    </a>
+    @if (mostrarRegistro) {
+      <button type="button" (click)="volverSeleccionUnidad()" class="sid-back-link mb-3">
+        <lucide-icon name="arrow-left" class="h-4 w-4" [size]="16" color="currentColor"></lucide-icon>
+        Volver a checklist ERA
+      </button>
+    } @else {
+      <a routerLink="/" class="sid-back-link mb-3">
+        <lucide-icon name="arrow-left" class="h-4 w-4" [size]="16" color="currentColor"></lucide-icon>
+        Volver al inicio
+      </a>
+    }
     <section class="sid-hero-panel sid-hero-panel--violet">
       <div class="sid-hero-panel__row sid-hero-panel__row--split">
         <div>
@@ -36,7 +43,24 @@
       </div>
     }
 
+    <app-sid-edicion-pendiente-banner [visible]="checklistTieneCambios()" />
+    <app-sid-plantilla-edicion-banner
+      [visible]="editandoPlantilla && mostrarRegistro"
+      mensaje="Estás editando la plantilla ERA. Puedes agregar o quitar equipos y cilindros de recambio; inspector, OBAC y firmas no aplican en este modo."
+    />
+
     @if (!mostrarRegistro) {
+      @if (carrosOrdenados().length === 0) {
+        <app-sid-empty-state
+          icon="truck"
+          title="Sin unidades para checklist ERA"
+          description="Registra carros en el módulo Carros para revisar equipos de respiración autónoma por unidad."
+        >
+          <a routerLink="/carros" class="sid-btn sid-btn-primary mt-4 inline-flex rounded-xl px-4 py-2 text-sm font-semibold">
+            Registrar carros
+          </a>
+        </app-sid-empty-state>
+      } @else {
       <div class="grid w-full grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
         @for (c of carrosOrdenados(); track c.id; let ic = $index) {
           @let r = resumenUnidadEra(c);
@@ -108,6 +132,7 @@
           </div>
         }
       </div>
+      }
     } @else {
       <div class="mb-6 flex justify-end">
         <button
@@ -190,7 +215,7 @@
                   : 'cursor-not-allowed border border-red-900/60 bg-red-950/40 text-red-200/40'
               "
             >
-              <lucide-icon name="download" class="h-4 w-4" [size]="16" color="currentColor"></lucide-icon>
+              <lucide-icon name="file-down" class="h-4 w-4" [size]="16" color="currentColor"></lucide-icon>
               Generar PDF
             </button>
           </div>
@@ -205,9 +230,15 @@
               <input
                 [(ngModel)]="inspector"
                 name="inspector"
+                list="inspectores-checklist-era"
                 placeholder="Ej: Juan Pérez · clave 1234"
                 class="w-full rounded-lg border border-gray-700 bg-[#0a0a0a] px-3 py-2.5 text-sm text-white placeholder:text-gray-600"
               />
+              <datalist id="inspectores-checklist-era">
+                @for (v of usuarios; track v.id) {
+                  <option [value]="nombreListaSoloPersona(v)"></option>
+                }
+              </datalist>
             </div>
             <div>
               <label class="mb-1.5 block text-xs font-medium text-gray-400"
@@ -244,11 +275,11 @@
               <label class="mb-1.5 block text-xs font-medium text-gray-400"
                 >Fecha de inspección <span class="text-red-400">*</span></label
               >
-              <input
-                type="date"
-                [(ngModel)]="fechaInspeccion"
+              <app-sid-date-input
+                preset="none"
                 name="fechaInspeccion"
-                class="dark-date-input w-full rounded-lg border border-gray-700 bg-[#0a0a0a] px-3 py-2.5 text-sm text-white"
+                inputClass="dark-date-input w-full rounded-lg border border-gray-700 bg-[#0a0a0a] px-3 py-2.5 pr-11 text-sm text-white"
+                [(ngModel)]="fechaInspeccion"
               />
             </div>
             <div class="md:col-span-2">
@@ -464,8 +495,12 @@
                 <div>
                   <label class="mb-1 block text-xs text-gray-500">Presión de aire (cantidad / rango)</label>
                   <input
-                    [(ngModel)]="e.presion"
+                    [ngModel]="e.presion"
+                    (ngModelChange)="onPresionEquipoChange(e, $event)"
                     [name]="'pres' + i"
+                    type="number"
+                    min="0"
+                    max="5000"
                     placeholder="0 - 5000"
                     class="w-full rounded-lg border border-gray-700 bg-[#121212] px-3 py-2 text-sm text-white"
                   />
@@ -639,8 +674,12 @@
                 <div>
                   <label class="mb-1 block text-xs text-gray-500">Presión de aire (cantidad)</label>
                   <input
-                    [(ngModel)]="c.presionAire"
+                    [ngModel]="c.presionAire"
+                    (ngModelChange)="onPresionRecambioChange(c, $event)"
                     [name]="'cpa' + ri"
+                    type="number"
+                    min="0"
+                    max="5000"
                     placeholder="0 - 5000"
                     class="w-full rounded-lg border border-gray-700 bg-[#121212] px-3 py-2 text-sm text-white"
                   />
@@ -706,6 +745,7 @@
         ></textarea>
       </div>
 
+      @if (!editandoPlantilla) {
       <div class="rounded-xl border border-gray-700 bg-[#121212] p-5 md:p-6">
         <h2 class="mb-1 text-lg font-bold tracking-tight text-white">
           Firmas de cierre <span class="text-red-400">*</span>
@@ -719,7 +759,7 @@
               Inspector <span class="text-red-400">*</span>
             </h3>
             <p class="mb-3 text-xs text-gray-500">Ejecuta la inspección en campo.</p>
-            <div class="overflow-hidden rounded-xl border border-gray-700 bg-[#0a0a0a]">
+            <div class="overflow-hidden rounded-xl border border-neutral-700 bg-black">
               <canvas
                 #firmaCanvasInspector
                 width="560"
@@ -742,7 +782,7 @@
               OBAC a cargo <span class="text-red-400">*</span>
             </h3>
             <p class="mb-3 text-xs text-gray-500">Firma oficial de la guardia respecto al checklist cerrado.</p>
-            <div class="overflow-hidden rounded-xl border border-gray-700 bg-[#0a0a0a]">
+            <div class="overflow-hidden rounded-xl border border-neutral-700 bg-black">
               <canvas
                 #firmaCanvas
                 width="560"
@@ -764,6 +804,23 @@
       </div>
 
       <div class="pb-20">
+        @if (puedeEditarEstadoChecklist) {
+          <label class="mb-4 block max-w-sm text-sm text-gray-300">
+            Estado del checklist
+            <select
+              class="mt-1.5 w-full min-h-[40px] rounded-lg border border-gray-700 bg-[#0a0a0a] px-3 py-2 text-white"
+              [ngModel]="estadoChecklistUi"
+              (ngModelChange)="cambiarEstadoChecklistSeleccionado($event)"
+            >
+              <option value="COMPLETADO">Completado</option>
+              <option value="CON_OBSERVACION">Con observación</option>
+              <option value="PENDIENTE">Pendiente</option>
+            </select>
+            <span class="mt-1 block text-xs text-gray-500">
+              Sugerido: {{ etiquetaEstadoChecklist(estadoChecklistSugeridoEra()) }}
+            </span>
+          </label>
+        }
         <button
           type="button"
           [disabled]="saving || savingBorrador"
@@ -786,6 +843,7 @@
           {{ saving ? 'Guardando…' : 'Guardar checklist ERA' }}
         </button>
       </div>
+      }
 
     </div>
     }
@@ -801,35 +859,37 @@
 
       <div class="mb-4 flex flex-col gap-3 xl:flex-row xl:flex-wrap xl:items-end xl:justify-between">
         <div class="flex min-w-0 flex-1 flex-wrap items-end gap-3">
-          <div class="w-full min-w-[10rem] sm:w-auto sm:max-w-[16rem]">
-            <label class="mb-1 block text-xs text-gray-400">Unidad</label>
+          <label class="flex min-w-0 flex-1 flex-col gap-1 text-sm sm:min-w-[10rem] sm:flex-none xl:min-w-[11rem]">
+            <span class="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500">Unidad</span>
             <select
-              [(ngModel)]="filtroUnidad"
+              [(ngModel)]="filtroUnidadEra"
               (ngModelChange)="aplicarFiltrosHistorialEra()"
-              class="sid-history-filter w-full text-sm"
+              class="sid-history-filter min-w-0 sm:min-w-[10rem]"
             >
-              <option value="">Todas</option>
+              <option [ngValue]="'TODAS'">Todas</option>
               @for (c of carrosOrdenados(); track c.id) {
-                <option [value]="c.nomenclatura">{{ c.nomenclatura }}</option>
+                <option [ngValue]="c.nomenclatura">{{ etiquetaUnidadCarro(c) }}</option>
               }
             </select>
-          </div>
+          </label>
           <div class="min-w-[10rem] flex-1 sm:flex-initial">
             <label class="mb-1 block text-xs text-gray-400">Desde</label>
-            <input
-              type="date"
+            <app-sid-date-input
+              preset="filter"
+              [dense]="true"
+              inputClass="sid-history-filter dark-date-input w-full text-sm"
               [(ngModel)]="filtroDesde"
               (ngModelChange)="aplicarFiltrosHistorialEra()"
-              class="sid-history-filter dark-date-input w-full text-sm"
             />
           </div>
           <div class="min-w-[10rem] flex-1 sm:flex-initial">
             <label class="mb-1 block text-xs text-gray-400">Hasta</label>
-            <input
-              type="date"
+            <app-sid-date-input
+              preset="filter"
+              [dense]="true"
+              inputClass="sid-history-filter dark-date-input w-full text-sm"
               [(ngModel)]="filtroHasta"
               (ngModelChange)="aplicarFiltrosHistorialEra()"
-              class="sid-history-filter dark-date-input w-full text-sm"
             />
           </div>
           <button
@@ -840,14 +900,23 @@
             Aplicar filtros
           </button>
         </div>
-        <div class="flex shrink-0 justify-end max-xl:border-t max-xl:border-slate-800/80 max-xl:pt-3">
+        <div class="flex shrink-0 flex-wrap justify-end gap-2 max-xl:border-t max-xl:border-slate-800/80 max-xl:pt-3">
           <button
             type="button"
             (click)="cargarHistorialGeneral()"
             class="sid-btn sid-btn-primary inline-flex w-full items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white shadow-md shadow-red-900/25 hover:bg-red-700 sm:w-auto"
           >
-            <lucide-icon name="clipboard-list" class="h-4 w-4" [size]="16" color="currentColor"></lucide-icon>
+            <lucide-icon name="refresh-cw" class="h-4 w-4" [size]="16" color="currentColor"></lucide-icon>
             Actualizar
+          </button>
+          <button
+            type="button"
+            (click)="exportarHistorialGeneralExcel()"
+            [disabled]="totalHistorialEra === 0 && historialGeneral.length === 0"
+            class="sid-btn sid-btn-success inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-md shadow-emerald-900/25 hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto"
+          >
+            <lucide-icon [name]="icon.excel" class="h-4 w-4" [size]="16" color="currentColor"></lucide-icon>
+            Descargar Excel
           </button>
         </div>
       </div>
@@ -868,7 +937,7 @@
                   @let fe = splitFh(h.fecha);
                   <p class="text-sm font-medium text-white">{{ fe.fecha }}</p>
                   <p class="text-xs text-slate-500">{{ fe.hora }}</p>
-                  <p class="font-mono text-sm font-semibold text-white">{{ h.carro.nomenclatura || '—' }}</p>
+                  <p class="font-mono text-sm font-semibold text-white">{{ h.carro?.nomenclatura || '—' }}</p>
                 </div>
                 <span
                   class="sid-status-chip shrink-0"
@@ -884,7 +953,7 @@
                 </div>
                 <div>
                   <p class="text-slate-500">OBAC</p>
-                  <p class="font-semibold text-white">{{ h.cuartelero.nombre || '—' }}</p>
+                  <p class="font-semibold text-white">{{ h.cuartelero?.nombre || '—' }}</p>
                 </div>
                 <div>
                   <p class="text-slate-500">Guardia</p>
@@ -919,7 +988,7 @@
                   class="sid-btn sid-btn-primary inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-red-600 text-white hover:bg-red-700"
                   title="Descargar PDF"
                 >
-                  <lucide-icon name="download" class="h-4 w-4" [size]="16" color="currentColor"></lucide-icon>
+                  <lucide-icon name="file-down" class="h-4 w-4" [size]="16" color="currentColor"></lucide-icon>
                 </button>
               </div>
             </div>
@@ -950,7 +1019,7 @@
                     <p class="font-medium text-white">{{ fem.fecha }}</p>
                     <p class="text-xs text-slate-500">{{ fem.hora }}</p>
                   </td>
-                  <td class="font-mono">{{ h.carro.nomenclatura || '—' }}</td>
+                  <td class="font-mono">{{ h.carro?.nomenclatura || '—' }}</td>
                   <td>
                     <span
                       class="sid-status-chip"
@@ -960,7 +1029,7 @@
                     </span>
                   </td>
                   <td>{{ h.inspector || '—' }}</td>
-                  <td>{{ h.cuartelero.nombre || '—' }}</td>
+                  <td>{{ h.cuartelero?.nombre || '—' }}</td>
                   <td>{{ h.grupoGuardia || '—' }}</td>
                   <td>{{ porcentajeCumplimiento(h) }}</td>
                   <td class="max-w-[200px] truncate text-gray-300">{{ h.observaciones || '—' }}</td>
@@ -988,7 +1057,7 @@
                         class="sid-btn sid-btn-primary inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-red-600 text-white hover:bg-red-700"
                         title="Descargar PDF"
                       >
-                        <lucide-icon name="download" class="h-4 w-4" [size]="16" color="currentColor"></lucide-icon>
+                        <lucide-icon name="file-down" class="h-4 w-4" [size]="16" color="currentColor"></lucide-icon>
                       </button>
                     </div>
                   </td>
@@ -1100,10 +1169,10 @@
                       Equipo {{ eq.numero }} · {{ eq.ubicacion }} · {{ eq.marca }} {{ eq.tipo }}
                     </p>
                     <div class="grid gap-2 sm:grid-cols-2">
-                      <p><span class="text-gray-500">Máscara:</span> {{ eq.codigoMascara?.trim() || '—' }}</p>
+                      <p><span class="text-gray-500">Máscara:</span> {{ eq.codigoMascara.trim() || '—' }}</p>
                       <p><span class="text-gray-500">Presión:</span> {{ eq.presion || '—' }}</p>
                       <p><span class="text-gray-500">Cilindro:</span> {{ eq.codigoCilindro || '—' }} · {{ eq.cilindroCondicion || '—' }}</p>
-                      <p><span class="text-gray-500">Arnés:</span> {{ eq.codigoArnes || '—' }} · estado {{ eq.estado?.trim() || eq.arnesCondicion || '—' }}</p>
+                      <p><span class="text-gray-500">Arnés:</span> {{ eq.codigoArnes || '—' }} · estado {{ eq.estado.trim() || eq.arnesCondicion || '—' }}</p>
                     </div>
                   </div>
                 }

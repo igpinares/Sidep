@@ -1,19 +1,29 @@
 import { Component, DestroyRef, HostListener, OnDestroy, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CommonModule } from '@angular/common';
-import { NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
+import { Router, RouterLink, RouterOutlet } from '@angular/router';
 import { take } from 'rxjs';
 import { AuthService } from '../services/auth.service';
 import { NavegacionUiService } from '../services/navegacion-ui.service';
 import { ConfirmDialogService } from '../services/confirm-dialog.service';
+import { EdicionPendienteRegistryService } from '../services/edicion-pendiente-registry.service';
 import { MotionProfileService } from '../services/motion-profile.service';
 import { UiDensityService } from '../services/ui-density.service';
 import { SidepIconsModule } from '../shared/sidep-icons.module';
 import { ConfirmDialogComponent } from '../shared/confirm-dialog.component';
+import { CambioEstadoDialogComponent } from '../shared/cambio-estado-dialog.component';
 import { ConfiguracionesService } from '../services/configuraciones.service';
+import { BorradorSyncService } from '../services/borrador-sync.service';
+import { ChunkPrefetchService } from '../services/chunk-prefetch.service';
+import { ModuleWarmupService } from '../services/module-warmup.service';
 import { SidepBrandLockupComponent } from '../shared/sidep-brand-lockup.component';
 import type { SesionUsuarioDto } from '../models/auth.dto';
+import { OfflineStatusBannerComponent } from '../shared/offline-status-banner.component';
 import { WelcomeOverlayComponent } from '../shared/welcome-overlay.component';
+import {
+  bienvenidaYaMostradaEnEstaPestana,
+  marcarBienvenidaCompletadaEnSesion,
+} from '../core/welcome-overlay-session';
 
 type NavItem = {
   routerLink: string;
@@ -36,8 +46,10 @@ type NavSection = { title: string; items: NavItem[] };
     RouterLink,
     SidepIconsModule,
     ConfirmDialogComponent,
+    CambioEstadoDialogComponent,
     SidepBrandLockupComponent,
     WelcomeOverlayComponent,
+    OfflineStatusBannerComponent,
   ],
   templateUrl: './main-layout.component.html',
 })
@@ -47,15 +59,18 @@ export class MainLayoutComponent implements OnDestroy {
   private readonly destroyRef = inject(DestroyRef);
   private readonly navUi = inject(NavegacionUiService);
   private readonly confirmDialog = inject(ConfirmDialogService);
+  private readonly edicionPendienteRegistry = inject(EdicionPendienteRegistryService);
   private readonly motionProfile = inject(MotionProfileService);
   private readonly uiDensity = inject(UiDensityService);
   private readonly configApi = inject(ConfiguracionesService);
+  private readonly borradorSync = inject(BorradorSyncService);
+  private readonly chunkPrefetch = inject(ChunkPrefetchService);
+  private readonly moduleWarmup = inject(ModuleWarmupService);
   /** Subtítulo del lockup desde configuración del sistema. */
   readonly nombreCompaniaTag = signal<string | null>(null);
   sidebarAbierto = false;
-  routeTransitioning = false;
 
-  /** Splash de bienvenida cada vez que el layout arranca autenticado (login, F5, URL directa con token). */
+  /** Splash de bienvenida al entrar con sesión; una vez por pestaña hasta cerrar sesión (F5 no la repite). */
   readonly bienvenidaVisible = signal(false);
   readonly bienvenidaSalida = signal(false);
   readonly nombreBienvenida = signal('');
@@ -68,6 +83,7 @@ export class MainLayoutComponent implements OnDestroy {
       items: [
         { routerLink: '/', label: 'Estadísticas', icon: 'layout-dashboard', exact: true },
         { routerLink: '/partes', label: 'Partes', icon: 'file-text' },
+        { routerLink: '/catalogo-emergencias', label: 'Tipos de emergencia', icon: 'tags' },
       ],
     },
     {
@@ -108,19 +124,14 @@ export class MainLayoutComponent implements OnDestroy {
   constructor() {
     this.motionProfile.aplicar();
     this.uiDensity.aplicar();
-    this.auth.usuario$.subscribe((u) => {
+    this.auth.usuario$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((u) => {
       if (u) {
         this.navUi.refrescar();
+        this.borradorSync.iniciarEscuchaAutomatica();
+        this.moduleWarmup.calentarTrasLogin();
       } else {
         this.navUi.limpiar();
-      }
-    });
-    this.router.events.subscribe((ev) => {
-      if (ev instanceof NavigationEnd) {
-        this.routeTransitioning = true;
-        setTimeout(() => {
-          this.routeTransitioning = false;
-        }, 220);
+        this.moduleWarmup.reset();
       }
     });
     this.configApi.brandingPublic().subscribe({
@@ -133,8 +144,13 @@ export class MainLayoutComponent implements OnDestroy {
       .subscribe((u) => {
         if (u) {
           this.mostrarBienvenidaSesionActivada(u);
+          this.moduleWarmup.calentarTrasLogin();
         }
       });
+  }
+
+  prefetchModulo(path: string): void {
+    this.chunkPrefetch.prefetch(path);
   }
 
   ngOnDestroy(): void {
@@ -153,6 +169,9 @@ export class MainLayoutComponent implements OnDestroy {
   }
 
   private mostrarBienvenidaSesionActivada(u: SesionUsuarioDto): void {
+    if (bienvenidaYaMostradaEnEstaPestana()) {
+      return;
+    }
     const nombre = (u.nombre ?? '').trim() || 'Usuario';
     this.nombreBienvenida.set(nombre);
     this.bienvenidaSalida.set(false);
@@ -172,6 +191,7 @@ export class MainLayoutComponent implements OnDestroy {
       this.bienvenidaVisible.set(false);
       this.bienvenidaSalida.set(false);
       this.bienvenidaCierreTimer = null;
+      marcarBienvenidaCompletadaEnSesion();
     }, 520);
   }
 
@@ -185,21 +205,35 @@ export class MainLayoutComponent implements OnDestroy {
 
   private seccionesFallbackLegacy(rolRaw: string | undefined): NavSection[] {
     const rol = rolRaw?.toUpperCase();
+    const ocultarCatalogoTipos = rol !== 'ADMIN' && rol !== 'CAPITAN';
+    const sinCatalogoSiAplica = (sections: NavSection[]): NavSection[] =>
+      ocultarCatalogoTipos
+        ? sections.map((section) =>
+            section.title !== 'PRINCIPAL'
+              ? section
+              : {
+                  ...section,
+                  items: section.items.filter((item) => item.routerLink !== '/catalogo-emergencias'),
+                },
+          )
+        : sections;
     if (rol === 'ADMIN') {
       return this.baseSections;
     }
     if (rol === 'CAPITAN' || rol === 'TENIENTE') {
-      return this.baseSections.map((section) => {
-        if (section.title !== 'SISTEMA') {
-          return section;
-        }
-        return {
-          ...section,
-          items: section.items.filter((item) => item.routerLink !== '/configuraciones'),
-        };
-      });
+      return sinCatalogoSiAplica(
+        this.baseSections.map((section) => {
+          if (section.title !== 'SISTEMA') {
+            return section;
+          }
+          return {
+            ...section,
+            items: section.items.filter((item) => item.routerLink !== '/configuraciones'),
+          };
+        }),
+      );
     }
-    return this.baseSections.filter((section) => section.title !== 'SISTEMA');
+    return sinCatalogoSiAplica(this.baseSections.filter((section) => section.title !== 'SISTEMA'));
   }
 
   private filtrarSeccionesPorRutas(allowed: ReadonlySet<string>): NavSection[] {
@@ -278,6 +312,13 @@ export class MainLayoutComponent implements OnDestroy {
       .join('')
       .toUpperCase()
       .slice(0, 2);
+  }
+
+  @HostListener('window:beforeunload', ['$event'])
+  onBeforeUnload(event: BeforeUnloadEvent): void {
+    if (!this.edicionPendienteRegistry.hayAlgunoPendiente()) return;
+    event.preventDefault();
+    event.returnValue = '';
   }
 
   async logout(): Promise<void> {

@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, HostListener, OnInit, inject } from '@angular/core';
+import { Component, DestroyRef, HostListener, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import type { UsuarioActualizarDto, UsuarioCrearDto, UsuarioListaDto, UsuariosMetricasDto } from '../../models/usuario.dto';
@@ -10,7 +10,7 @@ import { RolesService } from '../../services/roles.service';
 import { ConfirmDialogService } from '../../services/confirm-dialog.service';
 import { ToastService } from '../../services/toast.service';
 import { UsuariosService } from '../../services/usuarios.service';
-import { SidScrollRevealDirective } from '../../shared/sid-scroll-reveal.directive';
+import { SidDateInputComponent } from '../../shared/sid-date-input.component';
 import { SidepIconsModule } from '../../shared/sidep-icons.module';
 import {
   CARGOS_OFICIALIDAD_ORDEN,
@@ -20,8 +20,17 @@ import {
   REGIONES_COMUNAS_CHILE,
   ROLES_SISTEMA_FALLBACK,
   TIPOS_VOLUNTARIO_ORDEN,
-  etiquetaOficialidadCargo,
+  etiquetaDirectorioVoluntario,
 } from './usuario-registro.constants';
+import { claveNominaParaNombreCompleto } from '../../data/clave-nomina-por-nombre';
+import { crearControlEdicionPendiente } from '../../utils/edicion-pendiente.util';
+import { confirmarDescartarCambios } from '../../utils/confirmar-descartar.util';
+import type { ComponenteConEdicionPendiente } from '../../guards/edicion-pendiente.guard';
+import { registrarEdicionPendienteGlobal } from '../../utils/registrar-edicion-pendiente-global.util';
+import { SidEdicionPendienteBannerComponent } from '../../shared/sid-edicion-pendiente-banner.component';
+import { PdfExportService } from '../../services/pdf-export.service';
+import { exportarExcelSidep } from '../../utils/excel-export.util';
+import { validarRut, normalizarRut } from '../../utils/rut.util';
 
 type FormUsuario = {
   nombres: string;
@@ -47,15 +56,17 @@ type FormUsuario = {
   observacionesRegistro: string;
   firmaImagen: string;
   fotoPerfil: string;
+  autorizadoConducir: boolean;
+  claveNomina: string;
 };
 
 @Component({
   selector: 'app-usuarios',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, SidepIconsModule, SidScrollRevealDirective],
+  imports: [CommonModule, FormsModule, RouterLink, SidepIconsModule, SidDateInputComponent, SidEdicionPendienteBannerComponent],
   templateUrl: './usuarios.component.html',
 })
-export class UsuariosComponent implements OnInit {
+export class UsuariosComponent implements OnInit, ComponenteConEdicionPendiente {
   private readonly usuariosApi = inject(UsuariosService);
   private readonly rolesApi = inject(RolesService);
   private readonly auth = inject(AuthService);
@@ -63,6 +74,7 @@ export class UsuariosComponent implements OnInit {
   private readonly confirmDialog = inject(ConfirmDialogService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
+  private readonly pdfExport = inject(PdfExportService);
   readonly cargosOrden = CARGOS_OFICIALIDAD_ORDEN;
   readonly etiquetasCargo = ETIQUETAS_CARGO_OFICIALIDAD;
   readonly tiposVoluntario = TIPOS_VOLUNTARIO_ORDEN;
@@ -78,9 +90,14 @@ export class UsuariosComponent implements OnInit {
   totalLista = 0;
   totalPages = 1;
   loading = true;
+  cargandoLista = false;
+  datosCargados = false;
   guardando = false;
   error: string | null = null;
   exito: string | null = null;
+  filtroEstado = '';
+  filtroTipo = '';
+  filtroCargo = '';
   busqueda = '';
   /** Página visible del directorio tras filtro (1-based). */
   paginaLista = 1;
@@ -88,15 +105,30 @@ export class UsuariosComponent implements OnInit {
   private busquedaDebounce: ReturnType<typeof setTimeout> | null = null;
 
   mostrandoFormulario = false;
-  editandoId: number | null = null;
+  editandoId: string | null = null;
   /** Al editar: valor inicial de firma para no enviar PATCH si no hubo cambios. */
   private firmaInicialEdicion: string | null = null;
   /** Al editar: valor inicial de foto de perfil. */
   private fotoInicialEdicion: string | null = null;
   /** Evita íconos rotos cuando falta el fichero en `/assets/perfiles`. */
-  private readonly fotosListaFallidas = new Set<number>();
+  private readonly fotosListaFallidas = new Set<string>();
 
   form: FormUsuario = this.formVacio();
+
+  private readonly controlEdicionForm = crearControlEdicionPendiente(() => ({ ...this.form }));
+
+  constructor() {
+    const destroyRef = inject(DestroyRef);
+    registrarEdicionPendienteGlobal(destroyRef, () => this.tieneEdicionPendiente());
+  }
+
+  tieneEdicionPendiente(): boolean {
+    return this.mostrandoFormulario && this.controlEdicionForm.tieneCambios();
+  }
+
+  formularioTieneCambios(): boolean {
+    return this.controlEdicionForm.tieneCambios();
+  }
 
   roles: RolUsuarioDto[] = [];
 
@@ -113,6 +145,15 @@ export class UsuariosComponent implements OnInit {
 
   get esAdmin(): boolean {
     return this.auth.usuarioActual?.rol?.trim().toUpperCase() === 'ADMIN';
+  }
+
+  get rolesParaFormulario(): RolUsuarioDto[] {
+    if (this.esAdmin) return this.roles;
+    return this.roles.filter((r) => r.nombre.trim().toUpperCase() !== 'ADMIN');
+  }
+
+  private rolDefaultFormulario(): string {
+    return this.rolesParaFormulario[0]?.nombre ?? 'VOLUNTARIOS';
   }
 
   private formVacio(): FormUsuario {
@@ -140,6 +181,8 @@ export class UsuariosComponent implements OnInit {
       observacionesRegistro: '',
       firmaImagen: '',
       fotoPerfil: '',
+      autorizadoConducir: false,
+      claveNomina: '',
     };
   }
 
@@ -167,7 +210,7 @@ export class UsuariosComponent implements OnInit {
               updatedAt: '',
             }));
         if (!this.form.rol?.trim() && this.roles.length > 0) {
-          this.form.rol = this.roles[0]!.nombre;
+          this.form.rol = this.rolDefaultFormulario();
         }
       },
       error: () => {
@@ -178,7 +221,7 @@ export class UsuariosComponent implements OnInit {
           createdAt: '',
           updatedAt: '',
         }));
-        this.form.rol = this.form.rol?.trim() || this.roles[0]!.nombre;
+        this.form.rol = this.form.rol?.trim() || this.rolDefaultFormulario();
         this.toast.advertencia('No se pudieron cargar roles desde API, se usó listado base.');
       },
     });
@@ -216,19 +259,7 @@ export class UsuariosComponent implements OnInit {
   }
 
   private rutEsValido(value: string): boolean {
-    const limpio = this.limpiarRut(value);
-    if (limpio.length < 2) return false;
-    const cuerpo = limpio.slice(0, -1);
-    const dv = limpio.slice(-1);
-    let suma = 0;
-    let multiplo = 2;
-    for (let i = cuerpo.length - 1; i >= 0; i -= 1) {
-      suma += Number(cuerpo[i]) * multiplo;
-      multiplo = multiplo === 7 ? 2 : multiplo + 1;
-    }
-    const resto = 11 - (suma % 11);
-    const esperado = resto === 11 ? '0' : resto === 10 ? 'K' : String(resto);
-    return dv === esperado;
+    return validarRut(value);
   }
 
   private emailEsValido(value: string): boolean {
@@ -271,9 +302,21 @@ export class UsuariosComponent implements OnInit {
   }
 
   cargarPagina(): void {
-    this.loading = true;
+    const primeraCarga = !this.datosCargados;
+    if (primeraCarga) {
+      this.loading = true;
+    } else {
+      this.cargandoLista = true;
+    }
     this.error = null;
-    this.usuariosApi.listarPagina(this.paginaLista, this.tamanioPagina, this.busqueda).subscribe({
+    this.usuariosApi.listarPagina(
+      this.paginaLista,
+      this.tamanioPagina,
+      this.busqueda,
+      this.filtroEstado,
+      this.filtroTipo,
+      this.filtroCargo
+    ).subscribe({
       next: (resp) => {
         if (resp.totalPages > 0 && this.paginaLista > resp.totalPages) {
           this.paginaLista = resp.totalPages;
@@ -285,6 +328,8 @@ export class UsuariosComponent implements OnInit {
         this.totalPages = resp.totalPages;
         this.fotosListaFallidas.clear();
         this.loading = false;
+        this.cargandoLista = false;
+        this.datosCargados = true;
         this.syncPagina();
         this.abrirEdicionPorQuerySiAplica();
       },
@@ -296,6 +341,7 @@ export class UsuariosComponent implements OnInit {
         this.totalLista = 0;
         this.totalPages = 1;
         this.loading = false;
+        this.cargandoLista = false;
       },
     });
   }
@@ -306,6 +352,7 @@ export class UsuariosComponent implements OnInit {
   }
 
   abrirNuevo(): void {
+    document.body.classList.add('confirm-open');
     this.mostrandoFormulario = true;
     this.editandoId = null;
     this.firmaInicialEdicion = null;
@@ -313,11 +360,13 @@ export class UsuariosComponent implements OnInit {
     this.exito = null;
     this.form = this.formVacio();
     if (this.roles.length > 0) {
-      this.form.rol = this.roles[0]!.nombre;
+      this.form.rol = this.rolDefaultFormulario();
     }
+    this.controlEdicionForm.marcarLimpio();
   }
 
   editar(usuario: UsuarioListaDto): void {
+    document.body.classList.add('confirm-open');
     this.mostrandoFormulario = true;
     this.editandoId = usuario.id;
     this.firmaInicialEdicion = usuario.firmaImagen ?? '';
@@ -347,27 +396,48 @@ export class UsuariosComponent implements OnInit {
       observacionesRegistro: usuario.observacionesRegistro ?? '',
       firmaImagen: usuario.firmaImagen ?? '',
       fotoPerfil: usuario.fotoPerfil?.trim() ? usuario.fotoPerfil! : '',
+      autorizadoConducir: usuario.autorizadoConducir === true,
+      claveNomina: usuario.claveNomina?.trim() ?? '',
     };
+    this.controlEdicionForm.marcarLimpio();
   }
 
-  cancelarForm(): void {
+  private cerrarFormularioSinConfirmar(): void {
+    document.body.classList.remove('confirm-open');
     this.mostrandoFormulario = false;
     this.editandoId = null;
     this.firmaInicialEdicion = null;
     this.fotoInicialEdicion = null;
   }
 
+  async intentarCancelarForm(): Promise<void> {
+    const ok = await confirmarDescartarCambios(
+      this.confirmDialog,
+      this.mostrandoFormulario && this.controlEdicionForm.tieneCambios(),
+      {
+        title: 'Cerrar registro',
+        message: 'Tienes un usuario en edición. Si cierras se perderán los cambios. ¿Deseas continuar?',
+      },
+    );
+    if (!ok) return;
+    this.cerrarFormularioSinConfirmar();
+  }
+
+  cancelarForm(): void {
+    void this.intentarCancelarForm();
+  }
+
   /** Cierra modal al hacer clic en el backdrop (sin cerrar desde el panel interior). */
-  cerrarSiBackdrop(ev: MouseEvent): void {
+  async cerrarSiBackdrop(ev: MouseEvent): Promise<void> {
     if (ev.target === ev.currentTarget) {
-      this.cancelarForm();
+      await this.intentarCancelarForm();
     }
   }
 
   @HostListener('document:keydown.escape')
   cerrarModalConEscape(): void {
     if (this.mostrandoFormulario) {
-      this.cancelarForm();
+      void this.intentarCancelarForm();
     }
   }
 
@@ -385,7 +455,9 @@ export class UsuariosComponent implements OnInit {
   }
 
   etiquetaChipOficialidad(usuario: UsuarioListaDto): string {
-    return etiquetaOficialidadCargo(usuario.cargoOficialidad, usuario.rol);
+    const rol = (usuario.rol ?? '').trim().toUpperCase();
+    if (rol === 'ADMIN') return 'Administrador del sistema';
+    return etiquetaDirectorioVoluntario(usuario.tipoVoluntario, usuario.cargoOficialidad);
   }
 
   private limpiarQueryEditId(): void {
@@ -400,11 +472,7 @@ export class UsuariosComponent implements OnInit {
   private abrirEdicionPorQuerySiAplica(): void {
     const raw = this.route.snapshot.queryParamMap.get('editId');
     if (!raw?.trim()) return;
-    const editId = Number(raw);
-    if (!Number.isFinite(editId) || editId < 1) {
-      this.limpiarQueryEditId();
-      return;
-    }
+    const editId = raw;
     const yo = this.auth.usuarioActual;
     if (yo?.id !== editId && !this.esAdmin) {
       this.limpiarQueryEditId();
@@ -550,7 +618,7 @@ export class UsuariosComponent implements OnInit {
     return !!fp && !this.fotosListaFallidas.has(usuario.id);
   }
 
-  onFotoListaError(usuarioId: number): void {
+  onFotoListaError(usuarioId: string): void {
     this.fotosListaFallidas.add(usuarioId);
   }
 
@@ -577,6 +645,27 @@ export class UsuariosComponent implements OnInit {
     ];
   }
 
+  private validarFechasRango(): string | null {
+    const f = this.form;
+    if (f.fechaNacimiento && String(f.fechaNacimiento).trim()) {
+      const d = new Date(f.fechaNacimiento);
+      if (Number.isNaN(d.getTime())) return 'La fecha de nacimiento no es válida.';
+      const y = d.getFullYear();
+      if (y < 1900 || y > 2100) {
+        return 'El año de la fecha de nacimiento debe estar entre 1900 y 2100.';
+      }
+    }
+    if (f.fechaIngreso && String(f.fechaIngreso).trim()) {
+      const d = new Date(f.fechaIngreso);
+      if (Number.isNaN(d.getTime())) return 'La fecha de ingreso no es válida.';
+      const y = d.getFullYear();
+      if (y < 1900 || y > 2100) {
+        return 'El año de la fecha de ingreso debe estar entre 1900 y 2100.';
+      }
+    }
+    return null;
+  }
+
   private validarCreacion(): string | null {
     const f = this.form;
     this.form.rut = this.formatearRut(this.form.rut);
@@ -590,12 +679,22 @@ export class UsuariosComponent implements OnInit {
     if (!this.telefonoChileEsValido(f.telefono)) return 'El teléfono debe ser celular chileno válido (ej: +56 9 1234 5678).';
     if (this.comunasDisponibles.length === 0) return 'Selecciona una región válida de Chile.';
     if (!this.comunasDisponibles.includes(f.comuna)) return 'Selecciona una comuna válida para la región elegida.';
-    return null;
+    return this.validarFechasRango();
   }
 
   private validarEdicion(): string | null {
     const f = this.form;
     this.form.rut = this.formatearRut(this.form.rut);
+    if (this.esAdmin && this.editandoId) {
+      for (const k of ['nombres', 'apellidoPaterno', 'apellidoMaterno', 'nacionalidad'] as const) {
+        if (!String(f[k]).trim()) {
+          return 'Completa todos los campos obligatorios (marcados con *).';
+        }
+      }
+      if (!this.rutEsValido(f.rut)) {
+        return 'El RUT no es válido.';
+      }
+    }
     const obr = [
       'direccion',
       'region',
@@ -622,15 +721,7 @@ export class UsuariosComponent implements OnInit {
       return 'El teléfono debe ser celular chileno válido (ej: +56 9 1234 5678).';
     if (this.comunasDisponibles.length === 0) return 'Selecciona una región válida de Chile.';
     if (!this.comunasDisponibles.includes(f.comuna)) return 'Selecciona una comuna válida para la región elegida.';
-    if (f.fechaNacimiento.trim()) {
-      const d = new Date(f.fechaNacimiento);
-      if (Number.isNaN(d.getTime())) return 'La fecha de nacimiento no es válida.';
-    }
-    if (f.fechaIngreso.trim()) {
-      const d = new Date(f.fechaIngreso);
-      if (Number.isNaN(d.getTime())) return 'La fecha de ingreso no es válida.';
-    }
-    return null;
+    return this.validarFechasRango();
   }
 
   guardar(): void {
@@ -643,6 +734,7 @@ export class UsuariosComponent implements OnInit {
       if (errEd) {
         this.guardando = false;
         this.error = errEd;
+        this.toast.error(errEd);
         return;
       }
       const payload: UsuarioActualizarDto = {
@@ -661,6 +753,13 @@ export class UsuariosComponent implements OnInit {
         activo: this.form.estadoVoluntario === 'VIGENTE',
         observacionesRegistro: this.form.observacionesRegistro.trim() || null,
       };
+      if (this.esAdmin) {
+        payload.nombres = this.form.nombres.trim();
+        payload.apellidoPaterno = this.form.apellidoPaterno.trim();
+        payload.apellidoMaterno = this.form.apellidoMaterno.trim();
+        payload.rut = normalizarRut(this.form.rut);
+        payload.nacionalidad = this.form.nacionalidad.trim();
+      }
       if (this.form.fechaNacimiento.trim()) {
         payload.fechaNacimiento = this.form.fechaNacimiento;
       }
@@ -680,12 +779,15 @@ export class UsuariosComponent implements OnInit {
       if (this.puedeEditarRol) {
         payload.rol = this.form.rol.trim();
       }
+      if (this.esAdmin) {
+        payload.autorizadoConducir = this.form.autorizadoConducir;
+        payload.claveNomina = this.form.claveNomina.trim() || null;
+      }
 
       this.usuariosApi.actualizar(this.editandoId, payload).subscribe({
         next: () => {
           this.guardando = false;
-          this.mostrandoFormulario = false;
-          this.editandoId = null;
+          this.cerrarFormularioSinConfirmar();
           this.exito = 'Usuario actualizado correctamente.';
           this.toast.exito('Usuario actualizado correctamente.');
           this.recargarTrasMutacion();
@@ -704,6 +806,7 @@ export class UsuariosComponent implements OnInit {
     if (err) {
       this.guardando = false;
       this.error = err;
+      this.toast.error(err);
       return;
     }
 
@@ -711,7 +814,7 @@ export class UsuariosComponent implements OnInit {
       nombres: this.form.nombres.trim(),
       apellidoPaterno: this.form.apellidoPaterno.trim(),
       apellidoMaterno: this.form.apellidoMaterno.trim(),
-      rut: this.formatearRut(this.form.rut),
+      rut: normalizarRut(this.form.rut),
       nacionalidad: this.form.nacionalidad.trim(),
       grupoSanguineo: this.form.grupoSanguineo.trim(),
       direccion: this.form.direccion.trim(),
@@ -732,11 +835,15 @@ export class UsuariosComponent implements OnInit {
       firmaImagen: this.form.firmaImagen.trim() || null,
       fotoPerfil: this.form.fotoPerfil.trim() || null,
     };
+    if (this.esAdmin) {
+      crear.autorizadoConducir = this.form.autorizadoConducir;
+      crear.claveNomina = this.form.claveNomina.trim() || null;
+    }
 
     this.usuariosApi.crear(crear).subscribe({
       next: () => {
         this.guardando = false;
-        this.mostrandoFormulario = false;
+        this.cerrarFormularioSinConfirmar();
         this.exito = 'Usuario creado correctamente.';
         this.toast.exito('Usuario creado correctamente.');
         this.recargarTrasMutacion();
@@ -770,6 +877,21 @@ export class UsuariosComponent implements OnInit {
           this.toast.error(msg);
         },
       });
+  }
+
+  /** ADMIN: al cambiar oficialidad o nombre coincide con el padrón, propone la clave de nómina. */
+  syncClaveNominaDesdePadron(): void {
+    if (!this.esAdmin || !this.mostrandoFormulario) {
+      return;
+    }
+    const nombre = [this.form.nombres, this.form.apellidoPaterno, this.form.apellidoMaterno]
+      .map((x) => x.trim())
+      .filter(Boolean)
+      .join(' ');
+    const clave = nombre ? claveNominaParaNombreCompleto(nombre) : null;
+    if (clave) {
+      this.form.claveNomina = clave;
+    }
   }
 
   etiquetaCargo(codigo: string | null | undefined): string {
@@ -819,6 +941,120 @@ export class UsuariosComponent implements OnInit {
         const msg = mensajeApiError(err, 'No se pudo eliminar el usuario.');
         this.error = msg;
         this.toast.error(msg);
+      },
+    });
+  }
+
+  async resetearPassword(usuario: UsuarioListaDto): Promise<void> {
+    if (!this.esAdmin) {
+      return;
+    }
+    const ok = await this.confirmDialog.abrir({
+      title: 'Restablecer contraseña',
+      message: `¿Estás seguro de restablecer la contraseña del usuario "${usuario.nombre}" al RUT por defecto?`,
+      confirmText: 'Restablecer',
+      cancelText: 'Cancelar',
+    });
+    if (!ok) return;
+
+    this.usuariosApi.resetPassword(usuario.id).subscribe({
+      next: (res) => {
+        this.toast.exito(res.message || 'Contraseña restablecida con éxito.');
+      },
+      error: (err: any) => {
+        const msg = err?.error?.error ?? 'No se pudo restablecer la contraseña.';
+        this.toast.error(msg);
+      }
+    });
+  }
+
+  filtrar(): void {
+    this.paginaLista = 1;
+    this.cargarPagina();
+  }
+
+  limpiarFiltros(): void {
+    this.busqueda = '';
+    this.filtroEstado = '';
+    this.filtroTipo = '';
+    this.filtroCargo = '';
+    this.paginaLista = 1;
+    this.cargarPagina();
+  }
+  formatearEstado(estado: string | null | undefined, activo: boolean): string {
+    const valor = estado || (activo ? 'Vigente' : 'Inactivo');
+    const upper = valor.toUpperCase();
+    if (upper === 'VIGENTE') return 'Vigente';
+    if (upper === 'INACTIVO') return 'Inactivo';
+    if (upper === 'SUSPENDIDO') return 'Suspendido';
+    if (upper === 'RETIRADO') return 'Retirado';
+    return valor.charAt(0).toUpperCase() + valor.slice(1).toLowerCase();
+  }
+
+  exportarExcel(): void {
+    this.usuariosApi.listar().subscribe({
+      next: (items) => {
+        if (items.length === 0) {
+          this.toast.advertencia('No hay usuarios para exportar.');
+          return;
+        }
+        const cols = ['RUT', 'Nombre Completo', 'Correo', 'Teléfono', 'Tipo Voluntario', 'Cargo Oficialidad', 'Estado', 'Autorizado Conducir', 'Clave Nómina'];
+        const body = items.map((u) => [
+          u.rut,
+          u.nombre,
+          u.email || '',
+          u.telefono || '',
+          u.tipoVoluntario || '',
+          u.cargoOficialidad || 'Voluntario',
+          this.formatearEstado(u.estadoVoluntario, u.activo),
+          u.autorizadoConducir ? 'SÍ' : 'NO',
+          u.claveNomina || ''
+        ]);
+        exportarExcelSidep({
+          titulo: 'SIDEP · Directorio de usuarios y voluntarios',
+          meta: [`Registros: ${items.length}`],
+          columnas: cols,
+          filas: body,
+          nombreHoja: 'Usuarios',
+          nombreArchivo: `SIDEP-directorio-usuarios-${new Date().toISOString().slice(0, 10)}.xlsx`,
+          anchosCols: [14, 28, 24, 14, 14, 18, 12, 10, 12],
+        });
+        this.toast.exito('Directorio exportado a Excel.');
+      },
+      error: () => {
+        this.toast.error('No se pudo obtener el directorio completo para exportar.');
+      }
+    });
+  }
+
+  exportarPdf(): void {
+    this.usuariosApi.listar().subscribe({
+      next: (items) => {
+        if (items.length === 0) {
+          this.toast.advertencia('No hay usuarios para exportar.');
+          return;
+        }
+        void this.pdfExport.exportarHistorialTabla({
+          titulo: 'Directorio general de usuarios',
+          subtitulo: 'SIDEP · Voluntarios y personal',
+          columnas: ['RUT', 'Nombre', 'Correo', 'Teléfono', 'Tipo Voluntario', 'Cargo', 'Estado', 'Nómina'],
+          filas: items.map((u) => [
+            u.rut,
+            u.nombre,
+            u.email || '',
+            u.telefono || '',
+            u.tipoVoluntario || '',
+            u.cargoOficialidad || 'Voluntario',
+            this.formatearEstado(u.estadoVoluntario, u.activo),
+            u.claveNomina || '',
+          ]),
+          segmentosNombre: ['Directorio', 'usuarios'],
+          landscape: true,
+        });
+        this.toast.exito('Directorio exportado a PDF.');
+      },
+      error: () => {
+        this.toast.error('No se pudo obtener el directorio completo para exportar.');
       },
     });
   }

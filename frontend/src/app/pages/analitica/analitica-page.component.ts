@@ -8,7 +8,8 @@ import { SidepIconsModule } from '../../shared/sidep-icons.module';
 import { DashboardService } from '../../services/dashboard.service';
 import { ReportesService } from '../../services/reportes.service';
 import type { AnaliticaOperacionalDto } from '../../models/reportes.dto';
-import { CLAVES_EMERGENCIA } from '../partes/partes.constants';
+import { PdfExportService } from '../../services/pdf-export.service';
+import { CatalogoTiposEmergenciaService } from '../../services/catalogo-tipos-emergencia.service';
 
 @Component({
   selector: 'app-analitica-page',
@@ -19,6 +20,8 @@ import { CLAVES_EMERGENCIA } from '../partes/partes.constants';
 export class AnaliticaPageComponent implements OnInit {
   private readonly reportesApi = inject(ReportesService);
   private readonly dashboardApi = inject(DashboardService);
+  private readonly catalogoEmergencias = inject(CatalogoTiposEmergenciaService);
+  private readonly pdfExport = inject(PdfExportService);
   private readonly nf = new Intl.NumberFormat('es-CL');
   @ViewChild('reporteAnalitica') reporteAnalitica?: ElementRef<HTMLElement>;
 
@@ -28,8 +31,6 @@ export class AnaliticaPageComponent implements OnInit {
   error: string | null = null;
   datos: AnaliticaOperacionalDto | null = null;
   dashboardDatos: DashboardResumenDto | null = null;
-  readonly clavesTipo = CLAVES_EMERGENCIA;
-
   anio = new Date().getFullYear();
   mes = new Date().getMonth() + 1;
   mesAsistenciaSeleccionado = new Date().getMonth() + 1;
@@ -51,7 +52,7 @@ export class AnaliticaPageComponent implements OnInit {
 
   ngOnInit(): void {
     const y = new Date().getFullYear();
-    for (let a = y - 2; a <= y + 1; a++) this.aniosDisponibles.push(a);
+    for (let a = y - 5; a <= y + 1; a++) this.aniosDisponibles.push(a);
     this.cargar();
   }
 
@@ -259,9 +260,17 @@ export class AnaliticaPageComponent implements OnInit {
     return 'bg-red-500';
   }
 
-  etiquetaClaveDashboard(clave: string): string {
-    const f = this.clavesTipo.find((c) => c.value === clave);
-    return f?.label ?? clave;
+  parte10_0Mes(): number {
+    return this.datos?.partesPorClave?.find((p) => p.claveEmergencia === '10-0')?.cantidad ?? 0;
+  }
+
+  maxPartesPorClave(): number {
+    const rows = this.datos?.partesPorClave ?? [];
+    return Math.max(...rows.map((r) => r.cantidad), 1);
+  }
+
+  etiquetaClaveAnalitica(clave: string): string {
+    return this.catalogoEmergencias.etiqueta(clave);
   }
 
   estadoParteClassDashboard(estado: string): string {
@@ -338,18 +347,90 @@ export class AnaliticaPageComponent implements OnInit {
     }
   }
 
-  private async capturarElemento(element: HTMLElement): Promise<string> {
+  private async capturarElementoCanvas(element: HTMLElement): Promise<HTMLCanvasElement> {
     const html2canvas = (await import('html2canvas')).default;
-    /* Mayor escala = PNG más nítido al abrir (solo exportación; no cambia la UI). */
-    const scale = 3;
-    const canvas = await html2canvas(element, {
+    const scale = 2;
+    return html2canvas(element, {
       scale,
       backgroundColor: '#0a0a0a',
       useCORS: true,
       logging: false,
-      onclone: (doc) => this.aplicarCloneParaExportacionPng(doc, element),
+      onclone: (doc: Document) => this.aplicarCloneParaExportacionPng(doc, element),
     });
+  }
+
+  private async capturarElemento(element: HTMLElement): Promise<string> {
+    const canvas = await this.capturarElementoCanvas(element);
     return canvas.toDataURL('image/png');
+  }
+
+  /** Inserta una sección capturada con paginación real (sin comprimir ni cortar el pie). */
+  private agregarSeccionPdfPaginada(
+    doc: jsPDF,
+    canvas: HTMLCanvasElement,
+    titulo: string,
+    margin: number,
+    maxImageWidth: number,
+    pageHeight: number,
+    yInicio: number,
+  ): number {
+    const zonaPieMm = 20;
+    const alturaTituloMm = 7.5;
+    const espacioEntreSeccionesMm = 6;
+    const yContinuacionMm = 16;
+    const limiteInferior = pageHeight - zonaPieMm;
+
+    let y = yInicio;
+    let srcYpx = 0;
+    let tituloDibujado = false;
+
+    while (srcYpx < canvas.height) {
+      const espacioTitulo = tituloDibujado ? 0 : alturaTituloMm;
+      let altoDisponibleMm = limiteInferior - y - espacioTitulo;
+
+      if (altoDisponibleMm < 12) {
+        doc.addPage();
+        y = yContinuacionMm;
+        altoDisponibleMm = limiteInferior - y;
+      }
+
+      if (!tituloDibujado) {
+        doc.setFillColor(244, 245, 247);
+        doc.roundedRect(margin, y, maxImageWidth, 6.5, 1.2, 1.2, 'F');
+        doc.setTextColor(31, 41, 55);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9.5);
+        doc.text(titulo, margin + 3, y + 4.4);
+        y += alturaTituloMm;
+        tituloDibujado = true;
+        altoDisponibleMm = limiteInferior - y;
+      }
+
+      const pxRestantes = canvas.height - srcYpx;
+      const mmRestantes = (pxRestantes * maxImageWidth) / canvas.width;
+      const sliceMm = Math.min(altoDisponibleMm, mmRestantes);
+      const slicePx = Math.min(pxRestantes, (sliceMm / maxImageWidth) * canvas.width);
+      const sliceMmReal = (slicePx / canvas.width) * maxImageWidth;
+
+      const trozo = document.createElement('canvas');
+      trozo.width = canvas.width;
+      trozo.height = Math.ceil(slicePx);
+      const ctx = trozo.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(canvas, 0, srcYpx, canvas.width, slicePx, 0, 0, canvas.width, slicePx);
+        doc.addImage(trozo.toDataURL('image/png'), 'PNG', margin, y, maxImageWidth, sliceMmReal);
+      }
+
+      srcYpx += slicePx;
+      y += sliceMmReal;
+
+      if (srcYpx < canvas.height) {
+        doc.addPage();
+        y = yContinuacionMm;
+      }
+    }
+
+    return y + espacioEntreSeccionesMm;
   }
 
   async exportarReportePdf(): Promise<void> {
@@ -362,84 +443,41 @@ export class AnaliticaPageComponent implements OnInit {
       const pageWidth = doc.internal.pageSize.getWidth();
       const pageHeight = doc.internal.pageSize.getHeight();
       const maxImageWidth = pageWidth - margin * 2;
-      const fechaGeneracion = new Date();
 
-      const dibujarPie = (): void => {
-        const total = doc.getNumberOfPages();
-        const actual = doc.getCurrentPageInfo().pageNumber;
-        doc.setDrawColor(225, 228, 232);
-        doc.line(margin, pageHeight - 12, pageWidth - margin, pageHeight - 12);
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(8.5);
-        doc.setTextColor(90, 96, 104);
-        doc.text(
-          `SIDEP · Analitica operacional · ${fechaGeneracion.toLocaleDateString('es-CL')} ${fechaGeneracion.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}`,
-          margin,
-          pageHeight - 7.2,
-        );
-        doc.text(`Pagina ${actual} de ${total}`, pageWidth - margin, pageHeight - 7.2, { align: 'right' });
-      };
-
-      doc.setFillColor(185, 28, 28);
-      doc.roundedRect(margin, 12, pageWidth - margin * 2, 24, 2, 2, 'F');
-      doc.setTextColor(255, 255, 255);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(18);
-      doc.text('Reporte de analitica operacional', margin + 5, 22);
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(10.5);
-      doc.text(`Periodo: ${this.meses[this.mes - 1]?.nombre ?? this.mes} ${this.anio}`, margin + 5, 28);
-      doc.text('Compania de Bomberos · SIDEP', margin + 5, 33);
+      const yHead = await this.pdfExport.encabezadoMarca(
+        doc,
+        'Reporte de analítica operacional',
+        `Período: ${this.meses[this.mes - 1]?.nombre ?? this.mes} ${this.anio}`,
+      );
 
       doc.setTextColor(28, 31, 35);
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(10);
       doc.text(
-        'Este documento consolida indicadores, comparativos y asistencia del periodo seleccionado.',
+        'Este documento consolida indicadores, comparativos y asistencia del período seleccionado.',
         margin,
-        45,
+        yHead + 4,
       );
 
-      let y = 50;
+      let y = yHead + 10;
 
       const sections = Array.from(host.querySelectorAll<HTMLElement>(':scope > [data-exportable="true"]'));
       for (const section of sections) {
         const seccionId = section.getAttribute('data-export-id') ?? 'seccion';
         const tituloSeccion = this.tituloSeccionPdf(seccionId);
-        const imgData = await this.capturarElemento(section);
-        const img = new Image();
-        img.src = imgData;
-        await img.decode();
-
-        const altoDisponible = pageHeight - y - 14;
-        let imgHeight = (img.height * maxImageWidth) / img.width;
-        if (imgHeight > altoDisponible) {
-          imgHeight = altoDisponible;
-        }
-
-        if (y + imgHeight > pageHeight - 14) {
-          doc.addPage();
-          y = 16;
-        }
-
-        doc.setFillColor(244, 245, 247);
-        doc.roundedRect(margin, y, maxImageWidth, 6.5, 1.2, 1.2, 'F');
-        doc.setTextColor(31, 41, 55);
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(9.5);
-        doc.text(tituloSeccion, margin + 3, y + 4.4);
-        y += 7.5;
-
-        doc.addImage(imgData, 'PNG', margin, y, maxImageWidth, imgHeight);
-        y += imgHeight + 4;
+        const canvas = await this.capturarElementoCanvas(section);
+        y = this.agregarSeccionPdfPaginada(
+          doc,
+          canvas,
+          tituloSeccion,
+          margin,
+          maxImageWidth,
+          pageHeight,
+          y,
+        );
       }
 
-      const totalPaginas = doc.getNumberOfPages();
-      for (let i = 1; i <= totalPaginas; i++) {
-        doc.setPage(i);
-        dibujarPie();
-      }
-
+      this.pdfExport.pieMarca(doc);
       doc.save(`SIDEP-analitica-operacional-${this.anio}-${String(this.mes).padStart(2, '0')}.pdf`);
     } catch {
       this.error = 'No se pudo exportar el reporte PDF.';
@@ -555,6 +593,11 @@ export class AnaliticaPageComponent implements OnInit {
       asistenciaVoluntariosPorMes,
       asistenciaVoluntariosTotalAnual: toNumber(asistenciaVoluntariosTotalAnual),
       asistenciaVoluntariosDetallePorMes,
+      totalPartesMes: toNumber(raw.totalPartesMes),
+      partesPorClave: (raw.partesPorClave ?? []).map((p) => ({
+        claveEmergencia: String(p.claveEmergencia ?? ''),
+        cantidad: toNumber(p.cantidad),
+      })),
     };
   }
 

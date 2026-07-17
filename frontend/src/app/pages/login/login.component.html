@@ -15,29 +15,42 @@
 
     <div class="sid-glass-panel sid-panel rounded-xl border border-gray-700/80 bg-[#121212]/90 p-8 backdrop-blur-sm">
       <h2 class="sid-title-balanced mb-2 text-2xl font-bold text-white">Iniciar Sesión</h2>
-      <p class="mb-5 text-sm text-gray-400">Si no ingresas datos, entrarás en modo demo automáticamente.</p>
+      <p class="mb-5 text-sm text-gray-400">Ingresa tus credenciales institucionales para acceder al sistema.</p>
       @if (error) {
-        <div class="sid-feedback mb-4 rounded-lg border border-red-700 bg-red-900/20 px-4 py-3 text-sm text-red-300">
-          {{ error }}
+        <div
+          class="sid-feedback mb-4 rounded-lg border px-4 py-3 text-sm"
+          [class.border-red-700]="!accesoBloqueado"
+          [class.bg-red-900/20]="!accesoBloqueado"
+          [class.text-red-300]="!accesoBloqueado"
+          [class.border-amber-600/60]="accesoBloqueado"
+          [class.bg-amber-950/30]="accesoBloqueado"
+          [class.text-amber-100]="accesoBloqueado"
+          role="alert"
+        >
+          @if (accesoBloqueado) {
+            <p class="mb-1 font-semibold">Acceso restringido</p>
+          }
+          <p>{{ error }}</p>
         </div>
       }
 
       <form class="space-y-5" (ngSubmit)="submit()">
         <div>
-          <label class="mb-2 block text-sm font-medium text-gray-300">Correo electrónico</label>
+          <label class="mb-2 block text-sm font-medium text-gray-300">RUT</label>
           <div class="relative">
             <lucide-icon
-              name="mail"
+              name="user"
               class="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400"
               [size]="20"
               color="currentColor"
             ></lucide-icon>
             <input
-              type="email"
-              name="email"
-              [(ngModel)]="email"
+              type="text"
+              name="rut"
+              [(ngModel)]="rut"
               required
-              placeholder="usuario@bomberos.cl"
+              autocomplete="username"
+              placeholder="12.345.678-9"
               class="sid-input box-border w-full !rounded-lg !border-gray-700 !bg-[#0a0a0a] !py-3 !pl-12 !pr-4 placeholder:text-gray-500"
             />
           </div>
@@ -87,14 +100,6 @@
           class="sid-btn sid-btn-primary w-full rounded-lg py-3 font-medium disabled:opacity-60"
         >
           {{ loading ? 'Ingresando...' : 'Ingresar al Sistema' }}
-        </button>
-        <button
-          type="button"
-          [disabled]="loading"
-          class="sid-btn sid-btn-ghost w-full rounded-lg py-3 font-medium disabled:opacity-60"
-          (click)="entrarDemo()"
-        >
-          Entrar modo prueba (sin credenciales)
         </button>
       </form>
 

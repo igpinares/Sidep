@@ -24,16 +24,16 @@
   <aside
     id="side-navigation"
     aria-label="Navegación principal"
-    class="sid-shell__aside sid-glass-aside fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] -translate-x-full flex-col border-r border-[var(--sid-border)] transition-transform lg:static lg:w-64 lg:max-w-none lg:translate-x-0"
+    class="sid-shell__aside sid-glass-aside fixed inset-y-0 left-0 z-40 flex min-h-0 w-72 max-w-[85vw] -translate-x-full flex-col border-r border-[var(--sid-border)] transition-transform lg:static lg:w-64 lg:max-w-none lg:translate-x-0"
     [class.translate-x-0]="sidebarAbierto"
   >
-    <div class="sid-sidebar-top-divider p-4">
+    <div class="sid-sidebar-top-divider shrink-0 p-4">
       <div class="sid-glass-panel rounded-xl p-2.5">
         <app-sidep-brand-lockup variant="sidebar" [subline]="nombreCompaniaTag() ?? 'Compañía'" />
       </div>
     </div>
 
-    <nav class="flex-1 overflow-y-auto overflow-x-hidden p-4" aria-label="Secciones">
+    <nav class="sid-sidebar-nav sid-scroll-dark min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-4" aria-label="Secciones">
       @for (section of sectionesSidebar(); track section.title; let si = $index) {
         <div class="sid-nav-section px-1 py-1" [class.mt-5]="si > 0">
           <p class="sid-nav-section-title mb-3 px-3 text-xs font-semibold uppercase tracking-wider text-gray-400">
@@ -43,8 +43,10 @@
             @for (item of section.items; track item.routerLink) {
               <a
                 [routerLink]="item.routerLink"
-                class="sid-nav-item sid-nav-glass sid-card-hover flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors duration-150"
+                class="sid-nav-item sid-nav-glass sid-card-hover flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors duration-75"
                 [ngClass]="navClasses(navActive(item))"
+                (mouseenter)="prefetchModulo(item.routerLink)"
+                (touchstart)="prefetchModulo(item.routerLink)"
                 (click)="cerrarSidebar()"
               >
                 <lucide-icon
@@ -61,7 +63,7 @@
       }
     </nav>
 
-    <div class="sid-sidebar-footer sid-sidebar-bottom-divider p-4">
+    <div class="sid-sidebar-footer sid-sidebar-bottom-divider shrink-0 p-4">
       <a
         routerLink="/perfil"
         (click)="cerrarSidebar()"
@@ -101,11 +103,11 @@
   <main
     id="main-content"
     tabindex="-1"
-    class="sid-shell__main min-h-0 w-full min-w-0 flex-1 overflow-x-hidden overflow-y-auto pb-[env(safe-area-inset-bottom)] pt-14 outline-none lg:pt-0"
-    [class.route-fade-in]="routeTransitioning"
-    [class.route-morph]="routeTransitioning"
+    class="sid-shell__main sid-scroll-dark min-h-0 w-full min-w-0 flex-1 overflow-x-hidden overflow-y-auto pb-[env(safe-area-inset-bottom)] pt-14 outline-none lg:pt-0"
   >
     <router-outlet />
   </main>
   <app-confirm-dialog />
+  <app-cambio-estado-dialog />
+  <app-offline-status-banner />
 </div>

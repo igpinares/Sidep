@@ -1,10 +1,11 @@
 import { CommonModule, formatDate } from '@angular/common';
-import { Component, Input } from '@angular/core';
-import type { ParteAsistenciaMetadata, ParteEmergenciaDto, ParteMetadataDto } from '../../models/parte.dto';
-import type { AsistenciaContextoKey } from '../../models/parte.dto';
+import { Component, Input, OnInit, inject } from '@angular/core';
+import { catchError, of } from 'rxjs';
 import { SidepIconsModule } from '../../shared/sidep-icons.module';
-import { ASISTENCIA_CONTEXTO_OPCIONES, ASISTENCIA_ITEM_LABELS } from './asistencia-roster.constants';
-import { etiquetaClave } from './partes.constants';
+import { ASISTENCIA_CONTEXTO_OPCIONES, resolverEtiquetaAsistenciaId } from './asistencia-roster.constants';
+import { CatalogoTiposEmergenciaService } from '../../services/catalogo-tipos-emergencia.service';
+import { UsuariosService } from '../../services/usuarios.service';
+import { nombreListaSoloPersona } from '../usuarios/usuario-registro.constants';
 
 /**
  * Bloque de presentación solo lectura del parte (reutilizado en modal del historial).
@@ -15,25 +16,41 @@ import { etiquetaClave } from './partes.constants';
   imports: [CommonModule, SidepIconsModule],
   templateUrl: './parte-vista-solo-lectura.component.html',
 })
-export class ParteVistaSoloLecturaComponent {
-  @Input({ required: true }) parte!: ParteEmergenciaDto;
+export class ParteVistaSoloLecturaComponent implements OnInit {
+  @Input({ required: true }) parte!: any;
 
-  readonly etiquetaClave = etiquetaClave;
+  private readonly catalogoEmergencias = inject(CatalogoTiposEmergenciaService);
+  private readonly usuariosApi = inject(UsuariosService);
+  private nombresPorRut: Record<string, string> = {};
+
+  ngOnInit(): void {
+    this.usuariosApi.selectorObac().pipe(catchError(() => of([]))).subscribe((usuarios) => {
+      for (const u of usuarios) {
+        this.nombresPorRut[u.id] = nombreListaSoloPersona(u);
+        if (u.rut) this.nombresPorRut[u.rut] = nombreListaSoloPersona(u);
+      }
+    });
+  }
+
+  etiquetaClave(clave: string): string {
+    return this.catalogoEmergencias.etiqueta(clave);
+  }
+
+  textoMotivoPendiente(parte: any): string | null {
+    if ((parte?.estado ?? '').trim().toUpperCase() !== 'PENDIENTE') return null;
+    const meta = parte?.metadata ?? {};
+    const motivo =
+      (typeof parte?.motivoPendiente === 'string' ? parte.motivoPendiente : null) ??
+      (typeof meta.motivoPendiente === 'string' ? meta.motivoPendiente : null);
+    return motivo?.trim() || 'Pendiente de cierre o datos incompletos.';
+  }
+
+  etiquetaCarroUnidad(u: { carro?: { nomenclatura?: string; patente?: string } | null; carroId?: string }): string {
+    return u.carro?.nomenclatura ?? u.carroId ?? '—';
+  }
   readonly asistenciaContextos = ASISTENCIA_CONTEXTO_OPCIONES;
 
-  readonly etiquetasAsistencia: Array<{
-    k:
-      | 'detalleComandoIncidente'
-      | 'comandoIncidenteCi'
-      | 'comandoIncidenteJs'
-      | 'comandoIncidenteJo'
-      | 'otraCompaniaNombre'
-      | 'otraCompaniaNombreCompania'
-      | 'otraCompaniaUnidad'
-      | 'asistenciaTotal'
-      | 'oficial128';
-    label: string;
-  }> = [
+  readonly etiquetasAsistencia: Array<{ k: string; label: string; }> = [
     { k: 'comandoIncidenteCi', label: 'Comando incidente — C. I (nombre o clave)' },
     { k: 'comandoIncidenteJs', label: 'Comando incidente — J. S (nombre o clave)' },
     { k: 'comandoIncidenteJo', label: 'Comando incidente — J. O (nombre o clave)' },
@@ -58,7 +75,7 @@ export class ParteVistaSoloLecturaComponent {
   }
 
   estadoClase(estado: string): string {
-    const e = estado.toUpperCase();
+    const e = (estado || '').toUpperCase();
     if (e === 'COMPLETADO') {
       return 'bg-green-600/20 text-green-400';
     }
@@ -84,7 +101,8 @@ export class ParteVistaSoloLecturaComponent {
     }
   }
 
-  tieneDetalleExtendido(m: ParteMetadataDto): boolean {
+  tieneDetalleExtendido(m: any): boolean {
+    if (!m) return false;
     return !!(
       m.descripcionEmergencia?.trim() ||
       m.trabajoRealizado?.trim() ||
@@ -99,7 +117,7 @@ export class ParteVistaSoloLecturaComponent {
     );
   }
 
-  asistenciaTieneDatos(a: ParteAsistenciaMetadata | undefined): boolean {
+  asistenciaTieneDatos(a: any): boolean {
     if (!a) {
       return false;
     }
@@ -118,13 +136,13 @@ export class ParteVistaSoloLecturaComponent {
     if (a.radiosSeleccion && Object.values(a.radiosSeleccion).some(Boolean)) {
       return true;
     }
-    if (a.radiosDetalle && Object.values(a.radiosDetalle).some((v) => typeof v === 'string' && v.trim().length > 0)) {
+    if (a.radiosDetalle && Object.values(a.radiosDetalle).some((v: any) => typeof v === 'string' && v.trim().length > 0)) {
       return true;
     }
     if (a.firmaEncargadoDatos?.startsWith('data:image') || a.firmaObac?.startsWith('data:image')) {
       return true;
     }
-    const keysTexto: (keyof ParteAsistenciaMetadata)[] = [
+    const keysTexto: string[] = [
       'detalleComandoIncidente',
       'comandoIncidenteCi',
       'comandoIncidenteJs',
@@ -147,7 +165,7 @@ export class ParteVistaSoloLecturaComponent {
     return false;
   }
 
-  radiosAsistenciaLista(a: ParteAsistenciaMetadata | undefined): string[] {
+  radiosAsistenciaLista(a: any): string[] {
     if (!a?.radiosSeleccion) {
       return [];
     }
@@ -156,38 +174,35 @@ export class ParteVistaSoloLecturaComponent {
       .map(([k]) => k);
   }
 
-  nombresAsistenciaMarcados(sel: Record<string, boolean> | undefined): string[] {
+  nombresAsistenciaMarcados(sel: any): string[] {
     if (!sel) {
       return [];
     }
     return Object.entries(sel)
       .filter(([, v]) => v)
-      .map(([id]) => ASISTENCIA_ITEM_LABELS[id] ?? id);
+      .map(([id]) => resolverEtiquetaAsistenciaId(id, this.nombresPorRut));
   }
 
-  nombresAsistenciaContexto(
-    a: ParteAsistenciaMetadata | undefined,
-    ctx: AsistenciaContextoKey,
-  ): string[] {
+  nombresAsistenciaContexto(a: any, ctx: string): string[] {
     return this.nombresAsistenciaMarcados(a?.asistenciaPorContexto?.[ctx]);
   }
 
-  usaAsistenciaPorContexto(a: ParteAsistenciaMetadata | undefined): boolean {
+  usaAsistenciaPorContexto(a: any): boolean {
     const apc = a?.asistenciaPorContexto;
     if (!apc) {
       return false;
     }
-    return Object.values(apc).some((rec) => rec && Object.values(rec).some(Boolean));
+    return Object.values(apc).some((rec: any) => rec && Object.values(rec).some(Boolean));
   }
 
-  entradasConductores(rec: Record<string, string> | undefined): [string, string][] {
+  entradasConductores(rec: any): [string, string][] {
     if (!rec) {
       return [];
     }
     return Object.entries(rec);
   }
 
-  conductorUnidad(metadata: ParteMetadataDto | null | undefined, carroId: number): string {
+  conductorUnidad(metadata: any, carroId: number | string): string {
     const m = metadata?.conductoresPorCarroId;
     if (!m) {
       return '—';
@@ -196,26 +211,33 @@ export class ParteVistaSoloLecturaComponent {
     return v || '—';
   }
 
-  horaDelLlamadoDisplay(parte: ParteEmergenciaDto): string {
+  horaDelLlamadoDisplay(parte: any): string {
     return parte.metadata?.horaDelLlamado?.trim() || '—';
   }
 
-  lineaApoyo(
-    a: NonNullable<ParteMetadataDto['apoyoExterno']>[number],
-  ): string {
-    const base = `${a.tipo} — ${a.nombre} (${a.cargo})`;
+  etiquetaConductorUnidad(parte: any, carroId: string, conductor: string): string {
+    const unidad = (parte.unidades ?? []).find((u: any) => String(u.carroId) === String(carroId));
+    const etiqueta = unidad?.carro?.nomenclatura ?? unidad?.carro?.nombre ?? 'Unidad';
+    return `${etiqueta}: ${conductor}`;
+  }
+
+  lineaApoyo(a: any): string {
+    const tipo = this.etiquetaTipoApoyo(a.tipo);
+    const partes = [tipo];
     const pat = a.patente?.trim();
-    const cond = a.conductor?.trim();
-    const leg = 'movil' in a && typeof (a as { movil?: string }).movil === 'string' ? (a as { movil?: string }).movil?.trim() : '';
-    const parts = [base];
-    if (pat) {
-      parts.push(`Pat. ${pat}`);
-    } else if (leg) {
-      parts.push(leg);
-    }
-    if (cond) {
-      parts.push(`Cond. ${cond}`);
-    }
-    return parts.join(' · ');
+    const cond = a.conductor?.trim() || a.nombre?.trim();
+    if (pat) partes.push(`Patente: ${pat}`);
+    if (cond) partes.push(`Conductor: ${cond}`);
+    return partes.join('   ');
+  }
+
+  private etiquetaTipoApoyo(tipo: string): string {
+    const map: Record<string, string> = {
+      SAMU: 'SAMU',
+      CARABINEROS: 'Carabineros',
+      SEGURIDAD_CIUDADANA: 'Seguridad Ciudadana',
+      OTRO: 'Otro',
+    };
+    return map[(tipo || '').toUpperCase()] ?? (tipo || 'Apoyo externo');
   }
 }

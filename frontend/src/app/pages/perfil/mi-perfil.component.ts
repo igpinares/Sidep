@@ -1,14 +1,16 @@
 import { CommonModule, formatDate } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { Component, OnInit, inject } from '@angular/core';
+import { Component, DestroyRef, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
+import { finalize } from 'rxjs';
 import type { UsuarioListaDto } from '../../models/usuario.dto';
 import type { ResumenOperativoDto } from '../../models/resumen-operativo.dto';
 import { SidepIconsModule } from '../../shared/sidep-icons.module';
 import { AuthService } from '../../services/auth.service';
 import { ToastService } from '../../services/toast.service';
 import { NavegacionUiService } from '../../services/navegacion-ui.service';
+import { SignaturePadComponent } from '../../shared/signature-pad.component';
 import { OPCIONES_MENU_SIDEP } from '../../layout/nav-menu-opciones';
 import {
   etiquetaOficialidadCargo,
@@ -16,18 +18,30 @@ import {
   REGIONES_COMUNAS_CHILE,
   GRUPOS_SANGUINEOS,
 } from '../usuarios/usuario-registro.constants';
+import { ConfirmDialogService } from '../../services/confirm-dialog.service';
+import { crearControlEdicionPendiente } from '../../utils/edicion-pendiente.util';
+import { confirmarDescartarCambios } from '../../utils/confirmar-descartar.util';
+import type { ComponenteConEdicionPendiente } from '../../guards/edicion-pendiente.guard';
+import { registrarEdicionPendienteGlobal } from '../../utils/registrar-edicion-pendiente-global.util';
+import { SidEdicionPendienteBannerComponent } from '../../shared/sid-edicion-pendiente-banner.component';
 
 @Component({
   selector: 'app-mi-perfil',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, SidepIconsModule],
+  imports: [CommonModule, FormsModule, RouterLink, SidepIconsModule, SignaturePadComponent, SidEdicionPendienteBannerComponent],
   templateUrl: './mi-perfil.component.html',
 })
-export class MiPerfilComponent implements OnInit {
+export class MiPerfilComponent implements OnInit, ComponenteConEdicionPendiente {
   private readonly http = inject(HttpClient);
   private readonly auth = inject(AuthService);
   private readonly toast = inject(ToastService);
   readonly navUi = inject(NavegacionUiService);
+  private readonly confirmDialog = inject(ConfirmDialogService);
+
+  constructor() {
+    const destroyRef = inject(DestroyRef);
+    registrarEdicionPendienteGlobal(destroyRef, () => this.tieneEdicionPendiente());
+  }
 
   loading = true;
   error: string | null = null;
@@ -67,9 +81,26 @@ export class MiPerfilComponent implements OnInit {
   readonly gruposSanguineos: readonly string[] = GRUPOS_SANGUINEOS;
 
   fotoInicialMisDatos = '';
+  firmaInicialMisDatos = '';
   miForm = this.miFormVacio();
 
+  private readonly controlEdicionPerfil = crearControlEdicionPendiente(() => ({ ...this.miForm, firma: this.miForm.firmaImagen }));
+
+  perfilTieneCambios(): boolean {
+    return this.controlEdicionPerfil.tieneCambios();
+  }
+
   comunasDisponiblesMis: readonly string[] = [];
+
+  mostrarFormPassword = false;
+  passwordActual = '';
+  passwordNueva = '';
+  passwordConfirmar = '';
+  verPasswordActual = false;
+  verPasswordNueva = false;
+  verPasswordConfirmar = false;
+  cambiandoPassword = false;
+  errorPasswordForm: string | null = null;
 
   ngOnInit(): void {
     this.navUi.refrescar();
@@ -84,7 +115,7 @@ export class MiPerfilComponent implements OnInit {
   private cargarResumenOperativo(): void {
     this.resumenCargando = true;
     this.resumenError = null;
-    this.http.get<ResumenOperativoDto>('/api/auth/mi-resumen-operativo').subscribe({
+    this.http.get<ResumenOperativoDto>('/api/rrhh/mi-resumen-operativo').subscribe({
       next: (r) => {
         this.resumen = r;
         this.paginaLicenciasPerfil = 1;
@@ -116,13 +147,14 @@ export class MiPerfilComponent implements OnInit {
       actividad: '',
       grupoSanguineo: '',
       fotoPerfil: '',
+      firmaImagen: '',
     };
   }
 
   cargarPerfil(): void {
     this.loading = true;
     this.error = null;
-    this.http.get<UsuarioListaDto>('/api/auth/mi-perfil').subscribe({
+    this.http.get<UsuarioListaDto>('/api/rrhh/mi-perfil').subscribe({
       next: (p) => {
         this.perfil = p;
         this.poblarMisForm(p);
@@ -232,8 +264,10 @@ export class MiPerfilComponent implements OnInit {
       actividad: p.actividad ?? '',
       grupoSanguineo: p.grupoSanguineo ?? '',
       fotoPerfil: p.fotoPerfil?.trim() ?? '',
+      firmaImagen: p.firmaImagen?.trim() ?? '',
     };
     this.fotoInicialMisDatos = this.miForm.fotoPerfil;
+    this.firmaInicialMisDatos = this.miForm.firmaImagen;
     this.actualizarComunasDesdeRegion();
   }
 
@@ -255,14 +289,35 @@ export class MiPerfilComponent implements OnInit {
     this.editandoMisDatos = true;
     this.errorForm = null;
     this.poblarMisForm(this.perfil);
+    this.controlEdicionPerfil.marcarLimpio();
   }
 
-  cancelarEdicionMisDatos(): void {
+  tieneEdicionPendiente(): boolean {
+    if (this.mostrarFormPassword && this.passwordTieneDatos() && !this.cambiandoPassword) return true;
+    if (!this.editandoMisDatos) return false;
+    return this.controlEdicionPerfil.tieneCambios();
+  }
+
+  passwordTieneDatos(): boolean {
+    return !!(
+      this.passwordActual.trim() ||
+      this.passwordNueva.trim() ||
+      this.passwordConfirmar.trim()
+    );
+  }
+
+  async cancelarEdicionMisDatos(): Promise<void> {
     if (!this.perfil) return;
+    const ok = await confirmarDescartarCambios(this.confirmDialog, this.controlEdicionPerfil.tieneCambios(), {
+      title: 'Descartar edición',
+      message: 'Tienes cambios en tu perfil sin guardar. ¿Deseas descartarlos?',
+    });
+    if (!ok) return;
     this.editandoMisDatos = false;
     this.errorForm = null;
     this.guardandoPerfil = false;
     this.poblarMisForm(this.perfil);
+    this.controlEdicionPerfil.marcarLimpio();
   }
 
   private emailEsValido(value: string): boolean {
@@ -315,6 +370,10 @@ export class MiPerfilComponent implements OnInit {
 
   quitarFotoMi(): void {
     this.miForm.fotoPerfil = '';
+  }
+
+  quitarFirmaMi(): void {
+    this.miForm.firmaImagen = '';
   }
 
   async onFotoPerfilArchivoMi(ev: Event): Promise<void> {
@@ -393,6 +452,8 @@ export class MiPerfilComponent implements OnInit {
 
     const fp = this.miForm.fotoPerfil.trim();
     const fpIni = this.fotoInicialMisDatos.trim();
+    const fi = this.miForm.firmaImagen.trim();
+    const fiIni = this.firmaInicialMisDatos.trim();
 
     const body: Record<string, unknown> = {
       grupoSanguineo: this.miForm.grupoSanguineo.trim() || null,
@@ -406,14 +467,18 @@ export class MiPerfilComponent implements OnInit {
     if (fp !== fpIni) {
       body['fotoPerfil'] = fp || null;
     }
+    if (fi !== fiIni) {
+      body['firmaImagen'] = fi || null;
+    }
 
-    this.http.patch<UsuarioListaDto>('/api/auth/mi-perfil', body).subscribe({
+    this.http.patch<UsuarioListaDto>('/api/rrhh/mi-perfil', body).subscribe({
       next: (p) => {
         this.perfil = p;
         this.editandoMisDatos = false;
         this.guardandoPerfil = false;
         this.fotoRota = false;
         this.poblarMisForm(p);
+        this.controlEdicionPerfil.marcarLimpio();
         this.toast.exito('Tus datos se actualizaron correctamente.');
       },
       error: (err: { error?: { error?: string } }) => {
@@ -422,6 +487,86 @@ export class MiPerfilComponent implements OnInit {
         this.errorForm = msg;
         this.toast.error(msg);
       },
+    });
+  }
+
+  iniciarCambioPassword(): void {
+    this.mostrarFormPassword = true;
+    this.passwordActual = '';
+    this.passwordNueva = '';
+    this.passwordConfirmar = '';
+    this.verPasswordActual = false;
+    this.verPasswordNueva = false;
+    this.verPasswordConfirmar = false;
+    this.errorPasswordForm = null;
+    this.cambiandoPassword = false;
+  }
+
+  private cerrarFormPasswordExito(): void {
+    this.mostrarFormPassword = false;
+    this.passwordActual = '';
+    this.passwordNueva = '';
+    this.passwordConfirmar = '';
+    this.verPasswordActual = false;
+    this.verPasswordNueva = false;
+    this.verPasswordConfirmar = false;
+    this.errorPasswordForm = null;
+    this.cambiandoPassword = false;
+  }
+
+  async cancelarCambioPassword(): Promise<void> {
+    if (this.cambiandoPassword) return;
+    const ok = await confirmarDescartarCambios(this.confirmDialog, this.passwordTieneDatos(), {
+      title: 'Cerrar cambio de contraseña',
+      message: 'Tienes datos en el formulario de contraseña. ¿Deseas descartarlos?',
+    });
+    if (!ok) return;
+    this.cerrarFormPasswordExito();
+  }
+
+  guardarCambioPassword(): void {
+    const act = this.passwordActual.trim();
+    const newP = this.passwordNueva.trim();
+    const conf = this.passwordConfirmar.trim();
+
+    if (!act || !newP || !conf) {
+      this.errorPasswordForm = 'Completa todos los campos.';
+      this.toast.advertencia('Completa todos los campos.');
+      return;
+    }
+
+    if (newP.length < 8) {
+      this.errorPasswordForm = 'La nueva contraseña debe tener al menos 8 caracteres.';
+      this.toast.advertencia('Contraseña demasiado corta.');
+      return;
+    }
+
+    if (newP !== conf) {
+      this.errorPasswordForm = 'La nueva contraseña y su confirmación no coinciden.';
+      this.toast.advertencia('Contraseñas no coinciden.');
+      return;
+    }
+
+    this.cambiandoPassword = true;
+    this.errorPasswordForm = null;
+
+    this.http.patch<{ success: boolean; message: string }>('/api/rrhh/mi-perfil/password', {
+      passwordActual: act,
+      passwordNueva: newP
+    }).pipe(
+      finalize(() => {
+        this.cambiandoPassword = false;
+      }),
+    ).subscribe({
+      next: (res) => {
+        this.toast.exito(res.message || 'Contraseña actualizada.');
+        this.cerrarFormPasswordExito();
+      },
+      error: (err: { error?: { error?: string; message?: string } }) => {
+        const msg = err?.error?.error ?? err?.error?.message ?? 'Error al cambiar contraseña.';
+        this.errorPasswordForm = msg;
+        this.toast.error(msg);
+      }
     });
   }
 }

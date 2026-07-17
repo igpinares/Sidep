@@ -10,6 +10,7 @@ import type { CarroRegistroHistorialDto } from '../models/carro-registro-histori
 import type { ChecklistRegistroDto } from '../models/checklist.dto';
 import { calcularEstadoChecklist, etiquetaEstadoChecklist } from '../utils/checklist-estado';
 import { prepararLogoParaPdf } from '../utils/pdf-logo-embed.util';
+import { nombreArchivoPdfSidep } from '../utils/pdf-nombre-archivo.util';
 
 type UnidadMaterial = {
   ubicacion: string;
@@ -87,6 +88,53 @@ function keyUbicacionNombre(v: string): string {
   return (v || '').trim().toLowerCase();
 }
 
+function estadoMaterialChecklistPdf(req: number, act: number): string {
+  if (req > 0 && act >= req) return 'OK';
+  if (act <= 0) return 'Crítico';
+  return 'Bajo';
+}
+
+function materialesDesdeDetalleChecklist(detalle: unknown): UnidadMaterial[] {
+  if (detalle == null) return [];
+  let data: unknown = detalle;
+  if (typeof data === 'string') {
+    try {
+      data = JSON.parse(data);
+    } catch {
+      return [];
+    }
+  }
+
+  const ubicaciones = Array.isArray(data)
+    ? data
+    : data && typeof data === 'object'
+      ? (data as { ubicaciones?: unknown[] }).ubicaciones
+      : null;
+  if (!Array.isArray(ubicaciones)) return [];
+
+  const out: UnidadMaterial[] = [];
+  for (const u of ubicaciones) {
+    if (!u || typeof u !== 'object') continue;
+    const nombreUb = String((u as { nombre?: string }).nombre ?? 'Sin ubicación').trim() || 'Sin ubicación';
+    const materiales = (u as { materiales?: unknown[] }).materiales ?? [];
+    for (const m of materiales) {
+      if (!m || typeof m !== 'object') continue;
+      const nombre = String((m as { nombre?: string }).nombre ?? '').trim();
+      if (!nombre) continue;
+      const req = Math.max(0, Number((m as { cantidadRequerida?: number }).cantidadRequerida ?? 0));
+      const act = Math.max(0, Number((m as { cantidadActual?: number }).cantidadActual ?? 0));
+      out.push({
+        ubicacion: nombreUb,
+        material: nombre,
+        requerida: req,
+        actual: act,
+        estado: estadoMaterialChecklistPdf(req, act),
+      });
+    }
+  }
+  return out;
+}
+
 function estadoChecklistDesdeRegistro(r: {
   totalItems?: number | null;
   itemsOk?: number | null;
@@ -151,7 +199,7 @@ export class PdfExportService {
 
   private async modoLogosPdf(): Promise<LogosPdfCabecera> {
     try {
-      const c = await firstValueFrom(this.configApi.obtener().pipe(catchError(() => of(null))));
+      const c = await firstValueFrom(this.configApi.obtenerOperativa().pipe(catchError(() => of(null))));
       const m = c?.reportes?.logosPdf;
       if (m === 'NINGUNO' || m === 'SIDEP' || m === 'COMPANIA' || m === 'AMBOS') {
         return m;
@@ -299,7 +347,7 @@ export class PdfExportService {
     const margin = 14;
     const pageW = doc.internal.pageSize.getWidth();
     const textW = pageW - 2 * margin;
-    const esSnapshotActual = r.id === 0;
+    const esSnapshotActual = String(r.id) === '0';
 
     const yHead = await this.drawHeaderMarca(doc, `Registro ${input.nomenclatura}`, 'SIDEP · Mantención e inspección');
     doc.setFontSize(10);
@@ -378,9 +426,66 @@ export class PdfExportService {
       y += 10;
     }
 
-    const safeNom = input.nomenclatura.replace(/[^\w-]+/g, '_');
     this.finalizarDocumentoPdf(doc);
-    doc.save(`SIDEP-carro-${safeNom}-historial-${r.id}-${stampFechaArchivo()}.pdf`);
+    doc.save(
+      nombreArchivoPdfSidep(
+        ['Carro', input.nomenclatura, 'Mantención e inspección'],
+        r.creadoEn ?? new Date(),
+      ),
+    );
+  }
+
+  private dibujarInventarioChecklistPorUbicacion(
+    doc: jsPDF,
+    materiales: UnidadMaterial[],
+    startY: number,
+    pageBreakY = 240,
+  ): number {
+    const grupos = new Map<string, { nombre: string; items: UnidadMaterial[] }>();
+    for (const m of materiales) {
+      const key = keyUbicacionNombre(m.ubicacion);
+      if (!grupos.has(key)) {
+        grupos.set(key, { nombre: m.ubicacion || 'Sin ubicación', items: [] });
+      }
+      grupos.get(key)!.items.push(m);
+    }
+
+    const pageW = doc.internal.pageSize.getWidth();
+    const margin = 14;
+    const matColW = Math.max(80, pageW - margin * 2 - 24 - 24 - 28);
+
+    let y = startY;
+    for (const [, grupo] of grupos) {
+      if (y > pageBreakY) {
+        doc.addPage();
+        y = 20;
+      }
+      doc.setFontSize(10);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(82, 82, 91);
+      doc.text(`Ubicación: ${grupo.nombre}`, margin, y);
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(20, 20, 20);
+      y += 3;
+
+      autoTable(doc, {
+        startY: y + 2,
+        head: [['Material', 'Req.', 'Actual', 'Estado']],
+        body: grupo.items.map((m) => [m.material, String(m.requerida), String(m.actual), m.estado]),
+        styles: { fontSize: 8, cellPadding: 2, overflow: 'linebreak' },
+        headStyles: this.estilosEncabezadoTabla,
+        alternateRowStyles: { fillColor: [247, 247, 247] },
+        columnStyles: {
+          0: { cellWidth: matColW },
+          1: { cellWidth: 24, halign: 'center' },
+          2: { cellWidth: 24, halign: 'center' },
+          3: { cellWidth: 28, halign: 'center' },
+        },
+        margin: { left: margin, right: margin },
+      });
+      y = ((doc as jsPDF & { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y + 2) + 7;
+    }
+    return y;
   }
 
   async exportarChecklistUnidad(input: {
@@ -397,7 +502,9 @@ export class PdfExportService {
     itemsOk: number;
     materiales: UnidadMaterial[];
   }): Promise<void> {
-    const doc = new jsPDF();
+    const doc = new jsPDF({
+      orientation: input.materiales.length > 25 ? 'landscape' : 'portrait',
+    });
     const yHead = await this.drawHeaderMarca(doc, `Checklist Unidad ${input.unidad}`, 'SIDEP · Control operativo de materiales');
     doc.setFontSize(10);
     doc.text(`Inspector: ${input.inspector || '—'}`, 14, yHead);
@@ -419,51 +526,20 @@ export class PdfExportService {
         etiquetaEstadoChecklist(calcularEstadoChecklist(input.totalItems, input.itemsOk, input.observaciones)),
       ]],
       styles: { halign: 'center', fontSize: 10, cellPadding: 4 },
-      headStyles: { fillColor: [24, 24, 27], textColor: [255, 255, 255] },
+      headStyles: this.estilosEncabezadoTabla,
       bodyStyles: { textColor: [20, 20, 20] },
     });
 
     let headerY = (doc as jsPDF & { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? yHead + 14;
     headerY += 8;
+    doc.setFontSize(11);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Inventario operativo por ubicación', 14, headerY);
+    doc.setFont('helvetica', 'normal');
+    headerY += 6;
 
-    const grupos = new Map<string, { nombre: string; items: UnidadMaterial[] }>();
-    for (const m of input.materiales) {
-      const key = keyUbicacionNombre(m.ubicacion);
-      if (!grupos.has(key)) {
-        grupos.set(key, { nombre: m.ubicacion || 'Sin ubicación', items: [] });
-      }
-      grupos.get(key)!.items.push(m);
-    }
-
-    let y = headerY;
-    for (const [, grupo] of grupos) {
-      // Salto de página preventivo si no queda espacio para título + cabecera.
-      if (y > 240) {
-        doc.addPage();
-        y = 20;
-      }
-      doc.setFontSize(10);
-      doc.setTextColor(82, 82, 91);
-      doc.text(`Ubicación: ${grupo.nombre}`, 14, y);
-      doc.setTextColor(20, 20, 20);
-      y += 3;
-
-      autoTable(doc, {
-        startY: y + 2,
-        head: [['Material', 'Cant. Req.', 'Cant. Actual', 'Estado']],
-        body: grupo.items.map((m) => [m.material, String(m.requerida), String(m.actual), m.estado]),
-        styles: { fontSize: 8.5, cellPadding: 2.5 },
-        headStyles: { fillColor: [200, 30, 30] },
-        alternateRowStyles: { fillColor: [247, 247, 247] },
-        columnStyles: {
-          0: { cellWidth: 110 },
-          1: { cellWidth: 24, halign: 'center' },
-          2: { cellWidth: 24, halign: 'center' },
-          3: { cellWidth: 28, halign: 'center' },
-        },
-      });
-      y = ((doc as jsPDF & { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y + 2) + 7;
-    }
+    const pageBreakY = input.materiales.length > 25 ? 175 : 240;
+    let y = this.dibujarInventarioChecklistPorUbicacion(doc, input.materiales, headerY, pageBreakY);
 
     doc.setFontSize(10);
     doc.text('Observaciones:', 14, y + 10);
@@ -525,7 +601,12 @@ export class PdfExportService {
     }
 
     this.finalizarDocumentoPdf(doc);
-    doc.save(`SIDEP-checklist-unidad-${input.unidad}-${stampFechaArchivo()}.pdf`);
+    doc.save(
+      nombreArchivoPdfSidep(
+        ['Carro', input.unidad, 'Checklist unidad'],
+        input.fechaRegistro ?? new Date(),
+      ),
+    );
   }
 
   async exportarRegistroChecklistHistorial(input: {
@@ -533,47 +614,85 @@ export class PdfExportService {
     nombreUnidad?: string;
     registro: ChecklistRegistroDto;
   }): Promise<void> {
-    const doc = new jsPDF();
-    const yHead = await this.drawHeaderMarca(doc, `Historial Checklist ${input.unidad}`, 'SIDEP · Registro individual');
     const r = input.registro;
+    const materiales = materialesDesdeDetalleChecklist(r.detalle);
+    const doc = new jsPDF({
+      orientation: materiales.length > 25 ? 'landscape' : 'portrait',
+    });
+    const yHead = await this.drawHeaderMarca(doc, `Checklist ${input.unidad}`, input.nombreUnidad || r.carro?.nombre || 'SIDEP · Registro de checklist');
     doc.setFontSize(10);
-    doc.text(`Unidad: ${input.unidad}`, 14, yHead);
-    doc.text(`Nombre: ${input.nombreUnidad || r.carro?.nombre || '—'}`, 14, yHead + 6);
-    doc.text(`Fecha: ${fmtFechaHoraPdf(r.fecha)}`, 14, yHead + 12);
+    doc.text(`Inspector: ${r.inspector?.trim() || '—'}`, 14, yHead);
+    doc.text(`Grupo de guardia: ${r.grupoGuardia?.trim() || '—'}`, 14, yHead + 6);
+    doc.text(`Responsable (OBAC): ${r.cuartelero?.nombre || '—'}`, 108, yHead);
+    doc.text(`Fecha de registro: ${fmtFechaHoraPdf(r.fecha)}`, 108, yHead + 6);
+
+    const totalItems = r.totalItems ?? materiales.length;
+    const itemsOk = r.itemsOk ?? materiales.filter((m) => m.estado === 'OK').length;
+    const faltantes = Math.max(totalItems - itemsOk, 0);
+    const criticos = materiales.filter((m) => m.estado === 'Crítico').length;
 
     autoTable(doc, {
-      startY: yHead + 18,
-      head: [['Campo', 'Valor']],
-      body: [
-        ['Tipo', r.tipo || '—'],
-        ['Estado checklist', etiquetaEstadoChecklist(estadoChecklistDesdeRegistro(r))],
-        ['Inspector', r.inspector?.trim() || '—'],
-        ['Guardia', r.grupoGuardia?.trim() || '—'],
-        ['Responsable (OBAC)', r.cuartelero?.nombre || '—'],
-        ['Ítems OK', `${r.itemsOk ?? 0}/${r.totalItems ?? 0}`],
-      ],
-      styles: { fontSize: 9, cellPadding: 2 },
-      headStyles: { fillColor: [180, 30, 30] },
-      columnStyles: { 0: { cellWidth: 58 }, 1: { cellWidth: 130 } },
+      startY: yHead + 14,
+      theme: 'grid',
+      head: [['Total ítems', 'Ítems OK', 'Faltantes', 'Críticos', 'Estado checklist']],
+      body: [[
+        String(totalItems),
+        String(itemsOk),
+        String(faltantes),
+        String(criticos),
+        etiquetaEstadoChecklist(estadoChecklistDesdeRegistro(r)),
+      ]],
+      styles: { halign: 'center', fontSize: 10, cellPadding: 4 },
+      headStyles: this.estilosEncabezadoTabla,
+      bodyStyles: { textColor: [20, 20, 20] },
     });
 
-    const y = (doc as jsPDF & { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? yHead + 18;
+    let y = (doc as jsPDF & { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? yHead + 14;
+    y += 8;
+
+    if (materiales.length > 0) {
+      doc.setFontSize(11);
+      doc.setFont('helvetica', 'bold');
+      doc.text('Inventario operativo por ubicación', 14, y);
+      doc.setFont('helvetica', 'normal');
+      y += 6;
+      const pageBreakY = materiales.length > 25 ? 175 : 240;
+      y = this.dibujarInventarioChecklistPorUbicacion(doc, materiales, y, pageBreakY);
+    } else {
+      doc.setFontSize(9);
+      doc.setTextColor(120, 120, 120);
+      doc.text('Sin detalle de materiales en este registro.', 14, y + 4);
+      doc.setTextColor(20, 20, 20);
+      y += 10;
+    }
+
+    const pageH = doc.internal.pageSize.getHeight();
+    if (y > pageH - 70) {
+      doc.addPage();
+      y = 20;
+    }
+
     doc.setFontSize(10);
-    doc.text('Observaciones:', 14, y + 10);
-    doc.text((r.observaciones?.trim() || 'Sin observaciones.').slice(0, 500), 14, y + 16);
+    doc.text('Observaciones:', 14, y + 6);
+    const obsLines = doc.splitTextToSize((r.observaciones?.trim() || 'Sin observaciones.').slice(0, 800), 180);
+    doc.text(obsLines, 14, y + 12);
 
     const firma = r.firmaOficial?.trim();
     const firmaInsp = r.firmaInspector?.trim();
-    const fy = y + 28;
+    let firmaTop = y + 12 + obsLines.length * 5 + 8;
     const pw = doc.internal.pageSize.getWidth();
     const mr = 14;
-    const gap = 8;
+    const gap = 9;
     const bw = (pw - 2 * mr - gap) / 2;
-    const bh = 24;
-    doc.setFontSize(9);
-    doc.text('Inspector', mr, fy);
-    doc.text(`OBAC (${r.cuartelero?.nombre || '—'})`, mr + bw + gap, fy);
-    const yb = fy + 4;
+    const bh = 26;
+    if (firmaTop > pageH - 40) {
+      doc.addPage();
+      firmaTop = 22;
+    }
+    doc.setFontSize(10);
+    doc.text('Inspector', mr, firmaTop);
+    doc.text(`OBAC (${r.cuartelero?.nombre || '—'})`, mr + bw + gap, firmaTop);
+    const yb = firmaTop + 4;
     doc.setDrawColor(228, 228, 231);
     doc.roundedRect(mr, yb, bw, bh, 1.2, 1.2);
     doc.roundedRect(mr + bw + gap, yb, bw, bh, 1.2, 1.2);
@@ -584,19 +703,29 @@ export class PdfExportService {
       try {
         doc.addImage(firmaInsp, fmtFirmaParaJsPdf(firmaInsp), mr + 2, yb + 2, iw, ih);
       } catch {
-        /* ignore */
+        doc.setFontSize(8);
+        doc.setTextColor(82, 82, 91);
+        doc.text('(Firma inspector no incrustada.)', mr + 3, yb + bh / 2);
+        doc.setTextColor(20, 20, 20);
       }
     }
     if (firma?.startsWith('data:image')) {
       try {
         doc.addImage(firma, fmtFirmaParaJsPdf(firma), mr + bw + gap + 2, yb + 2, iw, ih);
       } catch {
-        // ignore image errors
+        doc.setFontSize(8);
+        doc.setTextColor(82, 82, 91);
+        doc.text('(Firma OBAC no incrustada.)', mr + bw + gap + 3, yb + bh / 2);
+        doc.setTextColor(20, 20, 20);
       }
     }
-    const safeNom = input.unidad.replace(/[^\w-]+/g, '_');
     this.finalizarDocumentoPdf(doc);
-    doc.save(`SIDEP-checklist-${safeNom}-registro-${r.id}-${stampFechaArchivo()}.pdf`);
+    doc.save(
+      nombreArchivoPdfSidep(
+        ['Carro', input.unidad, 'Checklist registro'],
+        r.fecha ?? new Date(),
+      ),
+    );
   }
 
   async exportarHistorialChecklistUnidad(input: {
@@ -671,9 +800,10 @@ export class PdfExportService {
       doc.text(`Obs: ${obs}`, 14, y);
     }
 
-    const safeNom = input.unidad.replace(/[^\w-]+/g, '_');
     this.finalizarDocumentoPdf(doc);
-    doc.save(`SIDEP-checklist-${safeNom}-historial-${stampFechaArchivo()}.pdf`);
+    doc.save(
+      nombreArchivoPdfSidep(['Carro', input.unidad, 'Checklist historial'], new Date()),
+    );
   }
 
   async exportarChecklistEra(input: {
@@ -902,7 +1032,12 @@ export class PdfExportService {
     }
 
     this.finalizarDocumentoPdf(doc);
-    doc.save(`SIDEP-checklist-era-${input.unidad}-${stampFechaArchivo()}.pdf`);
+    doc.save(
+      nombreArchivoPdfSidep(
+        ['Carro', input.unidad, 'Checklist ERA'],
+        input.fechaInspeccion ?? new Date(),
+      ),
+    );
   }
 
   /** Tabla de historial de bolsos de trauma (mismo criterio visual que la pantalla). */
@@ -961,11 +1096,11 @@ export class PdfExportService {
     });
 
     this.finalizarDocumentoPdf(doc);
-    doc.save(`SIDEP-bolsos-trauma-historial-${stampFechaArchivo()}.pdf`);
+    doc.save(nombreArchivoPdfSidep(['Carro', 'Bolso trauma historial'], new Date()));
   }
 
   async exportarLicencia(input: {
-    id: number;
+    id: string;
     solicitante: string;
     rut?: string | null;
     rol?: string | null;
@@ -1071,6 +1206,64 @@ export class PdfExportService {
     }
 
     this.finalizarDocumentoPdf(doc);
-    doc.save(`SIDEP-licencia-${input.id}-${stampFechaArchivo()}.pdf`);
+    doc.save(nombreArchivoPdfSidep(['Licencia', String(input.id)], input.fechaInicio ?? new Date()));
+  }
+
+  /** Cabecera institucional SIDEP (logos, franja roja). */
+  async encabezadoMarca(doc: jsPDF, title: string, subtitle: string): Promise<number> {
+    return this.drawHeaderMarca(doc, title, subtitle);
+  }
+
+  /** Pie de página institucional en todas las hojas. */
+  pieMarca(doc: jsPDF): void {
+    this.finalizarDocumentoPdf(doc);
+  }
+
+  readonly estilosEncabezadoTabla = {
+    fillColor: [180, 30, 30] as [number, number, number],
+    textColor: 255,
+    fontStyle: 'bold' as const,
+    halign: 'center' as const,
+  };
+
+  /**
+   * PDF tabular de historial con diseño unificado (partes, licencias, mantención, etc.).
+   */
+  async exportarHistorialTabla(input: {
+    titulo: string;
+    subtitulo: string;
+    columnas: string[];
+    filas: string[][];
+    segmentosNombre: string[];
+    landscape?: boolean;
+    resumen?: string[];
+  }): Promise<void> {
+    const doc = new jsPDF({ orientation: input.landscape ? 'landscape' : 'portrait' });
+    const margin = 14;
+    const yHead = await this.drawHeaderMarca(doc, input.titulo, input.subtitulo);
+    doc.setFontSize(9);
+    doc.text(`Generado: ${fmtFechaHoraPdf(new Date().toISOString())}`, margin, yHead);
+    doc.text(`Registros: ${input.filas.length}`, margin + 120, yHead);
+    if (input.resumen?.length) {
+      let yRes = yHead + 5;
+      for (const linea of input.resumen) {
+        doc.text(linea, margin, yRes);
+        yRes += 4.5;
+      }
+    }
+
+    const startY = yHead + (input.resumen?.length ? 8 + input.resumen.length * 4.5 : 8);
+    autoTable(doc, {
+      startY,
+      head: [input.columnas],
+      body: input.filas,
+      theme: 'grid',
+      styles: { fontSize: 8, cellPadding: 2, overflow: 'linebreak', valign: 'middle' },
+      headStyles: this.estilosEncabezadoTabla,
+      margin: { left: margin, right: margin },
+    });
+
+    this.finalizarDocumentoPdf(doc);
+    doc.save(nombreArchivoPdfSidep(input.segmentosNombre, new Date()));
   }
 }

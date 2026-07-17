@@ -1,0 +1,115 @@
+name: CI SIDEP
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: sidep
+          POSTGRES_PASSWORD: sidep_test
+          POSTGRES_DB: sidep_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U sidep -d sidep_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://sidep:sidep_test@localhost:5432/sidep_test
+      JWT_SECRET: test_jwt_secret_minimo_32_caracteres_xx
+      JWT_REFRESH_SECRET: test_refresh_secret_minimo_32_caracteres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - run: npm run prisma:generate
+      - run: npm run prisma:migrate:deploy
+      - run: npm run seed:demo
+      - run: npm run build
+      - run: npm test
+      - run: npm audit --audit-level=high
+        continue-on-error: true
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm test -- --watch=false --browsers=ChromeHeadless
+        continue-on-error: true
+      - run: npm audit --audit-level=high
+        continue-on-error: true
+
+  e2e:
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: sidep
+          POSTGRES_PASSWORD: sidep_test
+          POSTGRES_DB: sidep_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U sidep -d sidep_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://sidep:sidep_test@localhost:5432/sidep_test
+      JWT_SECRET: test_jwt_secret_minimo_32_caracteres_xx
+      JWT_REFRESH_SECRET: test_refresh_secret_minimo_32_caracteres
+      E2E_API_URL: http://localhost:3000
+      E2E_BASE_URL: http://localhost:4200
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Backend
+        working-directory: backend
+        run: |
+          npm ci
+          npm run prisma:generate
+          npm run prisma:migrate:deploy
+          npm run seed:demo
+          npm run dev &
+          sleep 8
+      - name: Frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npx ng serve --host 0.0.0.0 --port 4200 &
+          sleep 25
+      - name: Playwright
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install chromium --with-deps
+          npm test

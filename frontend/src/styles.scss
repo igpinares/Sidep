@@ -12,11 +12,37 @@ body {
   min-height: 100dvh;
   /* Evita franjas blancas (móvil / barra inicio / overscroll) cuando el viewport no rellena. */
   background-color: #0a0a0a;
+  color-scheme: dark;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(71, 85, 105, 0.9) rgba(10, 10, 10, 0.95);
 }
 
 body {
   margin: 0;
   overflow-x: hidden;
+}
+
+html::-webkit-scrollbar,
+body::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+html::-webkit-scrollbar-track,
+body::-webkit-scrollbar-track {
+  background: rgba(10, 10, 10, 0.95);
+}
+
+html::-webkit-scrollbar-thumb,
+body::-webkit-scrollbar-thumb {
+  background: rgba(71, 85, 105, 0.9);
+  border-radius: 999px;
+  border: 2px solid rgba(10, 10, 10, 0.95);
+}
+
+html::-webkit-scrollbar-thumb:hover,
+body::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.95);
 }
 
 /* Desplazamiento horizontal más fluido en iOS (tablas / gráficos). */
@@ -50,6 +76,35 @@ select.sid-partes-select:focus-visible {
     0 0 0 3px rgba(239, 68, 68, 0.12);
 }
 
+/* Nuevo parte: lista larga de tipos 10-x / compañía — scroll más oscuro donde el motor lo permite. */
+select.sid-tipo-emergencia-select,
+select.sid-obac-select {
+  color-scheme: dark;
+  scrollbar-color: #3f3f46 #0a0a0a;
+  scrollbar-width: thin;
+}
+
+select.sid-tipo-emergencia-select::-webkit-scrollbar,
+select.sid-obac-select::-webkit-scrollbar {
+  width: 8px;
+}
+
+select.sid-tipo-emergencia-select::-webkit-scrollbar-track,
+select.sid-obac-select::-webkit-scrollbar-track {
+  background: #0a0a0a;
+}
+
+select.sid-tipo-emergencia-select::-webkit-scrollbar-thumb,
+select.sid-obac-select::-webkit-scrollbar-thumb {
+  background: #3f3f46;
+  border-radius: 4px;
+}
+
+select.sid-tipo-emergencia-select::-webkit-scrollbar-thumb:hover,
+select.sid-obac-select::-webkit-scrollbar-thumb:hover {
+  background: #52525b;
+}
+
 /* Partes: lista tipo de emergencia (reemplazo del select nativo). */
 button#partes-filtro-tipo-btn.sid-input:focus-visible {
   border-color: rgba(239, 68, 68, 0.75);
@@ -60,6 +115,17 @@ button#partes-filtro-tipo-btn.sid-input:focus-visible {
 
 .sid-partes-filtro-tipo-listbox {
   scrollbar-gutter: stable;
+}
+
+.sid-partes-filtro-tipo-listbox button[role='option'] {
+  color: #e2e8f0;
+}
+
+.sid-filtro-opcion-label {
+  color: #e2e8f0;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
 }
 
 /* Calendario nativo coherente con tema oscuro (Chrome/Edge/Safari). */
@@ -77,14 +143,46 @@ input[type='datetime-local']::-webkit-calendar-picker-indicator {
   opacity: 0.95;
 }
 
-/* Checkboxes nativos visibles sobre fondo oscuro (no afecta `.peer.sr-only` custom). */
+/* Checkboxes nativos sobre fondo oscuro (no afecta `.peer.sr-only` custom). */
 input[type='checkbox']:not(.peer):not(.sr-only) {
-  accent-color: #dc2626;
+  -webkit-appearance: none;
+  appearance: none;
+  flex-shrink: 0;
+  width: 1.125rem;
+  height: 1.125rem;
+  margin: 0;
   vertical-align: middle;
   border-radius: 0.28rem;
-  background-color: #151a21;
-  border: 1px solid #526077;
+  border: 2px solid #3d4d61;
+  background-color: #0c1016;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.65);
+  accent-color: #7f1d1d;
+  cursor: pointer;
   color-scheme: dark;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    box-shadow 0.2s ease;
+}
+
+input[type='checkbox']:not(.peer):not(.sr-only):hover {
+  border-color: #64748b;
+}
+
+input[type='checkbox']:not(.peer):not(.sr-only):focus-visible {
+  outline: none;
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.65),
+    0 0 0 2px rgba(220, 38, 38, 0.45);
+}
+
+input[type='checkbox']:not(.peer):not(.sr-only):checked {
+  border-color: #ef4444;
+  background-color: #991b1b;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M3.5 8.2 6.4 11 12.5 4.9' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-size: 0.95rem;
+  background-position: center;
+  background-repeat: no-repeat;
 }
 
 /*
@@ -358,7 +456,6 @@ body {
   box-shadow:
     0 0 0 1px rgba(148, 163, 184, 0.08) inset,
     0 14px 30px rgba(0, 0, 0, 0.25);
-  transform: translateY(-1px);
 }
 
 .sid-eyebrow {
@@ -656,6 +753,7 @@ body {
 
 .sid-shell__aside {
   background-color: var(--sid-shell-aside);
+  min-height: 0;
   height: 100dvh;
   height: 100vh;
 }
@@ -664,7 +762,7 @@ body {
   background:
     linear-gradient(180deg, rgba(15, 23, 42, 0.58), rgba(8, 10, 16, 0.92) 42%, rgba(10, 10, 10, 0.98)),
     radial-gradient(circle at 12% 0%, rgba(59, 130, 246, 0.14), transparent 42%);
-  backdrop-filter: blur(8px) saturate(1.04);
+  backdrop-filter: blur(3px) saturate(1.02);
   box-shadow:
     0 0 0 1px rgba(148, 163, 184, 0.08) inset,
     14px 0 30px rgba(0, 0, 0, 0.3);
@@ -833,10 +931,55 @@ body.motion-suave .sid-brand-e-bar {
 .sid-shell__main {
   min-height: 0;
   scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(71, 85, 105, 0.9) rgba(10, 10, 10, 0.95);
+}
+
+.sid-shell__main::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.sid-shell__main::-webkit-scrollbar-track {
+  background: rgba(10, 10, 10, 0.95);
+}
+
+.sid-shell__main::-webkit-scrollbar-thumb {
+  background: rgba(71, 85, 105, 0.9);
+  border-radius: 999px;
+  border: 2px solid rgba(10, 10, 10, 0.95);
+}
+
+.sid-shell__aside nav,
+.sid-sidebar-nav {
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .sid-sidebar-footer {
   background: linear-gradient(180deg, rgba(2, 6, 23, 0.06), rgba(2, 6, 23, 0));
+}
+
+@media (max-height: 820px) {
+  .sid-sidebar-nav {
+    padding-top: 0.5rem;
+    padding-bottom: 0.5rem;
+  }
+
+  .sid-sidebar-nav .sid-nav-section.mt-5 {
+    margin-top: 0.75rem;
+  }
+
+  .sid-sidebar-nav .sid-nav-item {
+    padding-top: 0.45rem;
+    padding-bottom: 0.45rem;
+  }
+
+  .sid-sidebar-top-divider,
+  .sid-sidebar-footer {
+    padding: 0.75rem;
+  }
 }
 
 .sid-sidebar-top-divider {
@@ -876,7 +1019,7 @@ body.motion-suave .sid-brand-e-bar {
 }
 
 .route-fade-in {
-  animation: routeFadeIn calc(0.22s * var(--sid-motion-speed)) ease-out;
+  animation: routeFadeIn calc(0.08s * var(--sid-motion-speed)) ease-out;
 }
 
 .route-morph {
@@ -1019,6 +1162,77 @@ body.motion-suave .sid-brand-e-bar {
   background: var(--sid-shell-aside);
 }
 
+/** Barra de filtros compacta (historiales y listados). */
+.sid-filtros-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+}
+
+.sid-filtros-bar__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.sid-filtros-bar__title {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #f3f4f6;
+}
+
+.sid-filtros-bar__hint {
+  font-size: 0.75rem;
+  color: #9ca3af;
+}
+
+.sid-filtros-bar__grid {
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+}
+
+@media (min-width: 768px) {
+  .sid-filtros-bar__grid {
+    grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  }
+}
+
+@media (min-width: 1280px) {
+  .sid-filtros-bar__grid {
+    grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  }
+}
+
+.sid-filtros-bar__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid rgba(51, 65, 85, 0.55);
+}
+
+.sid-filtros-bar__label {
+  display: block;
+  margin-bottom: 0.35rem;
+  font-size: 0.625rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #9ca3af;
+}
+
+.sid-partes-filtros-card {
+  overflow: visible !important;
+  border-color: rgba(190, 24, 38, 0.22) !important;
+  background: linear-gradient(180deg, rgba(24, 10, 12, 0.55) 0%, rgba(18, 18, 18, 0.95) 100%) !important;
+}
+
+
 .sid-history-title {
   font-size: 1.2rem;
   font-weight: 700;
@@ -1148,27 +1362,6 @@ body.motion-suave .sid-brand-e-bar {
   }
 }
 
-.sid-skeleton {
-  position: relative;
-  overflow: hidden;
-  background: linear-gradient(180deg, #171717, #141414);
-  border: 1px solid rgba(148, 163, 184, 0.12);
-  border-radius: 0.6rem;
-}
-
-.sid-skeleton::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    100deg,
-    rgba(255, 255, 255, 0) 20%,
-    rgba(255, 255, 255, 0.08) 50%,
-    rgba(255, 255, 255, 0) 80%
-  );
-  transform: translateX(-100%);
-  animation: skeletonShimmer calc(1.2s * var(--sid-motion-speed)) ease-in-out infinite;
-}
 
 .sid-feedback {
   animation: listItemIn calc(0.18s * var(--sid-motion-speed)) ease-out;
@@ -1802,6 +1995,16 @@ textarea:focus-visible,
   animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
   animation-fill-mode: both;
   animation-delay: var(--sid-chart-stagger, 0ms);
+}
+
+.sid-chart-tip-strip {
+  border: 1px solid transparent;
+  background: transparent;
+}
+
+.sid-chart-tip-strip--active {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: rgba(0, 0, 0, 0.28);
 }
 
 @keyframes sid-chart-heat-fade {

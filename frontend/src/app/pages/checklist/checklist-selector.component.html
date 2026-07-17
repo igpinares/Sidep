@@ -38,6 +38,19 @@
     </div>
 
     <div class="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2 xl:grid-cols-3">
+      @if (unidades.length === 0) {
+        <div class="col-span-full">
+          <app-sid-empty-state
+            icon="truck"
+            title="Sin unidades registradas"
+            description="No hay carros en el sistema. Registra al menos una unidad en el módulo Carros para habilitar los checklists."
+          >
+            <a routerLink="/carros" class="sid-btn sid-btn-primary mt-4 inline-flex rounded-xl px-4 py-2 text-sm font-semibold">
+              Ir a Carros
+            </a>
+          </app-sid-empty-state>
+        </div>
+      }
       @for (u of unidades; track u.unidad; let iu = $index) {
         <div class="group min-w-0 overflow-hidden rounded-2xl border border-slate-800/90 bg-[#121212] shadow-lg shadow-black/20 ring-1 ring-inset ring-white/5 transition-all duration-200 hover:border-red-800/50 hover:shadow-red-950/15">
           <div class="relative h-44 overflow-hidden sm:h-48">
@@ -137,39 +150,99 @@
         </div>
       </div>
 
-      <div class="mb-4 flex flex-col gap-3 xl:flex-row xl:flex-wrap xl:items-end xl:justify-between">
-        <div
-          class="grid min-w-0 flex-1 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:min-w-[280px]"
-        >
-          <select
-            [(ngModel)]="filtroUnidadHistorial"
-            class="sid-history-filter text-sm"
-          >
-            <option value="TODAS">Todas las unidades</option>
-            @for (u of unidades; track u.unidad) {
-              <option [value]="u.unidad">{{ u.unidad }} · {{ u.nombre }}</option>
-            }
-          </select>
-
-          <select
-            [(ngModel)]="filtroEstadoHistorial"
-            class="sid-history-filter text-sm"
-          >
-            <option value="TODOS">Todos los estados</option>
-            <option value="COMPLETADOS">Completados</option>
-            <option value="PENDIENTES">Pendientes</option>
-            <option value="CON_OBSERVACION">Con observación</option>
-          </select>
-
-          <input
-            [(ngModel)]="filtroTextoHistorial"
-            placeholder="Buscar por unidad, inspector, OBAC u observación"
-            class="sid-history-filter text-sm md:col-span-1"
-          />
+      <div class="sid-filtros-bar mb-4">
+        <div class="sid-filtros-bar__head">
+          <div>
+            <p class="sid-filtros-bar__title">Filtros de historial</p>
+            <p class="sid-filtros-bar__hint">Checklist por unidad, estado e inspector</p>
+          </div>
         </div>
+        <div class="flex flex-col gap-3 xl:flex-row xl:flex-wrap xl:items-end xl:justify-between">
         <div
-          class="flex w-full shrink-0 flex-col gap-2 sm:w-auto sm:flex-row sm:justify-end max-xl:border-t max-xl:border-slate-800/80 max-xl:pt-3"
+          class="sid-filtros-bar__grid min-w-0 flex-1 xl:min-w-[280px]"
         >
+          <label class="flex min-w-0 flex-col gap-1 text-sm sm:min-w-[10rem] sm:flex-none xl:min-w-[11rem]">
+            <span class="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500">Unidad</span>
+            <select
+              [(ngModel)]="filtroUnidadHistorial"
+              (ngModelChange)="paginaHistorial = 1"
+              class="sid-history-filter min-w-0 sm:min-w-[10rem]"
+            >
+              <option [ngValue]="'TODAS'">Todas</option>
+              @for (u of unidadesOrdenadas(); track u.unidad) {
+                <option [ngValue]="u.unidad">{{ etiquetaUnidadCarro({ nomenclatura: u.unidad, nombre: u.nombre, patente: '' }) }}</option>
+              }
+            </select>
+          </label>
+
+          <div class="min-w-0">
+            <label class="mb-1 block text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500" for="chk-hist-estado"
+              >Estado del checklist</label
+            >
+            <select
+              id="chk-hist-estado"
+              [(ngModel)]="filtroEstadoHistorial"
+              (ngModelChange)="paginaHistorial = 1"
+              class="sid-history-filter w-full text-sm"
+            >
+              <option value="TODOS">Todos los estados</option>
+              <option value="COMPLETADOS">Completados</option>
+              <option value="PENDIENTES">Pendientes</option>
+              <option value="CON_OBSERVACION">Con observación</option>
+            </select>
+          </div>
+
+          <div class="min-w-0">
+            <label class="mb-1 block text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500" for="chk-hist-insp"
+              >Inspector u OBAC</label
+            >
+            <input
+              id="chk-hist-insp"
+              [(ngModel)]="filtroTextoHistorial"
+              (ngModelChange)="paginaHistorial = 1"
+              placeholder="Nombre parcial…"
+              title="Unidad, inspector, OBAC u observación"
+              class="sid-history-filter w-full text-sm"
+            />
+          </div>
+        </div>
+        <div class="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:col-span-4 xl:grid-cols-2">
+          <div class="min-w-0">
+            <label class="mb-1 block text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500">Desde</label>
+            <app-sid-date-input
+              preset="filter"
+              [dense]="true"
+              inputClass="sid-history-filter dark-date-input w-full min-w-0 text-sm"
+              [(ngModel)]="filtroHistorialDesde"
+              (ngModelChange)="paginaHistorial = 1"
+            />
+          </div>
+          <div class="min-w-0">
+            <label class="mb-1 block text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500">Hasta</label>
+            <app-sid-date-input
+              preset="filter"
+              [dense]="true"
+              inputClass="sid-history-filter dark-date-input w-full min-w-0 text-sm"
+              [(ngModel)]="filtroHistorialHasta"
+              (ngModelChange)="paginaHistorial = 1"
+            />
+          </div>
+        </div>
+        <div class="sid-filtros-bar__actions w-full shrink-0 xl:w-auto xl:max-w-none">
+          <button
+            type="button"
+            (click)="aplicarFiltrosHistorial()"
+            class="sid-btn sid-btn-primary inline-flex w-full items-center justify-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 sm:w-auto"
+          >
+            Aplicar filtros
+          </button>
+          <button
+            type="button"
+            (click)="limpiarFiltrosHistorial()"
+            class="sid-btn sid-btn-neutral inline-flex w-full items-center justify-center gap-2 rounded-lg border border-gray-700 bg-[#0a0a0a] px-4 py-2 text-sm font-medium text-white hover:bg-[#161616] sm:w-auto"
+          >
+            Limpiar filtros
+          </button>
           <button
             type="button"
             (click)="actualizarHistorial()"
@@ -184,9 +257,19 @@
             [disabled]="filasHistorial.length === 0"
             class="sid-btn sid-btn-primary inline-flex w-full items-center justify-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto"
           >
-            <lucide-icon name="download" class="h-4 w-4" [size]="16" color="currentColor"></lucide-icon>
+            <lucide-icon name="file-down" class="h-4 w-4" [size]="16" color="currentColor"></lucide-icon>
             Descargar PDF
           </button>
+          <button
+            type="button"
+            (click)="exportarHistorialExcel()"
+            [disabled]="filasHistorial.length === 0"
+            class="sid-btn sid-btn-success inline-flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto"
+          >
+            <lucide-icon name="file-spreadsheet" class="h-4 w-4" [size]="16" color="currentColor"></lucide-icon>
+            Descargar Excel
+          </button>
+        </div>
         </div>
       </div>
 
@@ -263,7 +346,7 @@
                   class="sid-btn sid-btn-primary inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-red-600 text-white hover:bg-red-700"
                   title="Descargar PDF"
                 >
-                  <lucide-icon name="download" class="h-4 w-4" [size]="16" color="currentColor"></lucide-icon>
+                  <lucide-icon name="file-down" class="h-4 w-4" [size]="16" color="currentColor"></lucide-icon>
                 </button>
               </div>
             </div>
@@ -329,7 +412,7 @@
                         class="sid-btn sid-btn-primary inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-red-600 text-white hover:bg-red-700"
                         title="Descargar PDF"
                       >
-                        <lucide-icon name="download" class="h-4 w-4" [size]="16" color="currentColor"></lucide-icon>
+                        <lucide-icon name="file-down" class="h-4 w-4" [size]="16" color="currentColor"></lucide-icon>
                       </button>
                     </div>
                   </td>
@@ -396,6 +479,29 @@
           <p><span class="text-gray-500">Nombre unidad:</span> <span class="text-gray-100">{{ hd.nombreUnidad }}</span></p>
           <p><span class="text-gray-500">Fecha:</span> <span class="text-gray-100">{{ hd.fecha | date : 'medium' : '' : 'es-CL' }}</span></p>
           <p><span class="text-gray-500">Estado:</span> <span class="text-gray-100">{{ etiquetaEstadoHistorial(hd) }}</span></p>
+          @if (puedeEditarEstadoChecklist) {
+            <div class="sm:col-span-2 rounded-xl border border-slate-800 bg-[#0a0a0a] p-3">
+              <label class="block text-xs text-slate-400">
+                Cambiar estado
+                <select
+                  class="mt-1.5 w-full min-h-[40px] rounded-lg border border-slate-700 bg-[#121212] px-3 py-2 text-sm text-white"
+                  [(ngModel)]="estadoHistorialEdit"
+                >
+                  <option value="COMPLETADO">Completado</option>
+                  <option value="CON_OBSERVACION">Con observación</option>
+                  <option value="PENDIENTE">Pendiente</option>
+                </select>
+              </label>
+              <button
+                type="button"
+                class="mt-2 rounded-lg bg-red-700 px-3 py-2 text-xs font-semibold text-white hover:bg-red-600 disabled:opacity-50"
+                [disabled]="guardandoEstadoHistorial"
+                (click)="guardarEstadoHistorial()"
+              >
+                {{ guardandoEstadoHistorial ? 'Guardando…' : 'Actualizar estado' }}
+              </button>
+            </div>
+          }
           <p><span class="text-gray-500">Tipo:</span> <span class="text-gray-100">{{ hd.tipo || '—' }}</span></p>
           <p>
             <span class="text-gray-500">Ítems OK:</span>
@@ -403,7 +509,7 @@
           </p>
           <p><span class="text-gray-500">Inspector:</span> <span class="text-gray-100">{{ hd.inspector || '—' }}</span></p>
           <p><span class="text-gray-500">Guardia:</span> <span class="text-gray-100">{{ hd.grupoGuardia || '—' }}</span></p>
-          <p class="sm:col-span-2"><span class="text-gray-500">OBAC:</span> {{ hd.cuartelero.nombre || '—' }}</p>
+          <p class="sm:col-span-2"><span class="text-gray-500">OBAC:</span> {{ hd.cuartelero?.nombre || '—' }}</p>
           <div class="sm:col-span-2 rounded-xl border border-slate-800/80 bg-[#0a0a0a]/40 p-3">
             <p class="mb-1 text-xs font-medium uppercase text-slate-500">Observaciones</p>
             <p class="whitespace-pre-wrap text-slate-200">{{ hd.observaciones?.trim() || '—' }}</p>

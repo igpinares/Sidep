@@ -1,5 +1,5 @@
 import { CommonModule, formatDate } from '@angular/common';
-import { Component, OnInit, inject } from '@angular/core';
+import { Component, DestroyRef, OnInit, inject } from '@angular/core';
 import { HttpEventType } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { catchError, finalize, of } from 'rxjs';
@@ -7,19 +7,45 @@ import type { LicenciaEstado, LicenciaMedicaDto, LicenciasResumenDto } from '../
 import { AuthService } from '../../services/auth.service';
 import { LicenciasService } from '../../services/licencias.service';
 import { PdfExportService } from '../../services/pdf-export.service';
+import { exportarExcelSidep } from '../../utils/excel-export.util';
+import { SIDEP_ACTION_ICON } from '../../shared/sidep-action-icons';
+import { SidDateInputComponent } from '../../shared/sid-date-input.component';
 import { SidepIconsModule } from '../../shared/sidep-icons.module';
+import { SidEdicionPendienteBannerComponent } from '../../shared/sid-edicion-pendiente-banner.component';
 import { etiquetaOficialidadCargo } from '../usuarios/usuario-registro.constants';
+import { ConfirmDialogService } from '../../services/confirm-dialog.service';
+import { CambioEstadoDialogService } from '../../services/cambio-estado-dialog.service';
+import { solicitarMotivoCambioEstado } from '../../utils/cambio-estado.util';
+import { confirmarDescartarCambios } from '../../utils/confirmar-descartar.util';
+import { crearControlEdicionPendiente } from '../../utils/edicion-pendiente.util';
+import type { ComponenteConEdicionPendiente } from '../../guards/edicion-pendiente.guard';
+import { registrarEdicionPendienteGlobal } from '../../utils/registrar-edicion-pendiente-global.util';
 
 @Component({
   selector: 'app-licencias-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, SidepIconsModule],
+  imports: [CommonModule, FormsModule, SidepIconsModule, SidDateInputComponent, SidEdicionPendienteBannerComponent],
   templateUrl: './licencias-page.component.html',
 })
-export class LicenciasPageComponent implements OnInit {
+export class LicenciasPageComponent implements OnInit, ComponenteConEdicionPendiente {
+  readonly icon = SIDEP_ACTION_ICON;
   private readonly api = inject(LicenciasService);
   private readonly auth = inject(AuthService);
   private readonly pdfExport = inject(PdfExportService);
+  private readonly confirmDialog = inject(ConfirmDialogService);
+  private readonly cambioEstadoDialog = inject(CambioEstadoDialogService);
+
+  private resolucionBaseline: Record<string, { estado: LicenciaEstado; observacion: string }> = {};
+
+  constructor() {
+    const destroyRef = inject(DestroyRef);
+    registrarEdicionPendienteGlobal(destroyRef, () => this.tieneEdicionPendiente());
+  }
+
+  tieneEdicionPendiente(): boolean {
+    if (this.modalNuevaSolicitudAbierta && this.solicitudTieneCambios()) return true;
+    return this.puedeGestionar && this.tieneResolucionPendiente();
+  }
 
   loading = false;
   guardando = false;
@@ -45,6 +71,13 @@ export class LicenciasPageComponent implements OnInit {
     motivo: '',
     archivoUrl: '',
   };
+
+  private readonly controlSolicitud = crearControlEdicionPendiente(() => ({
+    fechaInicio: this.form.fechaInicio,
+    fechaTermino: this.form.fechaTermino,
+    motivo: this.form.motivo,
+    adjunto: this.adjuntoNombre,
+  }));
   adjuntoNombre = '';
   adjuntoTipo = '';
   adjuntoError: string | null = null;
@@ -52,8 +85,8 @@ export class LicenciasPageComponent implements OnInit {
   adjuntoPreviewUrl: string | null = null;
   progresoCarga = 0;
 
-  estadoEdicion: Record<number, LicenciaEstado> = {};
-  observacionEdicion: Record<number, string> = {};
+  estadoEdicion: Record<string, LicenciaEstado> = {};
+  observacionEdicion: Record<string, string> = {};
   paginaGestion = 1;
   readonly tamanioPaginaGestion = 6;
   paginaHistorial = 1;
@@ -245,11 +278,52 @@ export class LicenciasPageComponent implements OnInit {
         this.gestionLicencias = rows;
         this.paginaGestion = 1;
         this.paginaHistorial = 1;
-        for (const l of rows) {
-          this.estadoEdicion[l.id] = l.estado;
-          this.observacionEdicion[l.id] = l.observacionResolucion ?? '';
-        }
+        this.sincronizarBaselineResolucion(rows);
       });
+  }
+
+  private sincronizarBaselineResolucion(rows: LicenciaMedicaDto[]): void {
+    this.resolucionBaseline = {};
+    for (const l of rows) {
+      this.resolucionBaseline[l.id] = {
+        estado: l.estado,
+        observacion: l.observacionResolucion ?? '',
+      };
+      this.estadoEdicion[l.id] = l.estado;
+      this.observacionEdicion[l.id] = l.observacionResolucion ?? '';
+    }
+  }
+
+  filaResolucionTieneCambios(id: string): boolean {
+    const base = this.resolucionBaseline[id];
+    if (!base) return false;
+    return (
+      this.estadoEdicion[id] !== base.estado ||
+      (this.observacionEdicion[id] ?? '').trim() !== base.observacion.trim()
+    );
+  }
+
+  tieneResolucionPendiente(): boolean {
+    return this.gestionLicencias.some((l) => this.filaResolucionTieneCambios(l.id));
+  }
+
+  private revertirResolucionPendiente(): void {
+    for (const l of this.gestionLicencias) {
+      const base = this.resolucionBaseline[l.id];
+      if (!base) continue;
+      this.estadoEdicion[l.id] = base.estado;
+      this.observacionEdicion[l.id] = base.observacion;
+    }
+  }
+
+  private async confirmarSiHayResolucionPendiente(mensaje: string): Promise<boolean> {
+    if (!this.tieneResolucionPendiente()) return true;
+    const ok = await confirmarDescartarCambios(this.confirmDialog, true, {
+      title: 'Cambios sin guardar',
+      message: mensaje,
+    });
+    if (ok) this.revertirResolucionPendiente();
+    return ok;
   }
 
   cargarResumen(): void {
@@ -305,30 +379,52 @@ export class LicenciasPageComponent implements OnInit {
       });
   }
 
-  guardarEstado(item: LicenciaMedicaDto): void {
+  async guardarEstado(item: LicenciaMedicaDto): Promise<void> {
     const estado = this.estadoEdicion[item.id];
     if (!estado) {
       return;
     }
+    const base = this.resolucionBaseline[item.id];
+    if (base && estado === base.estado) {
+      return;
+    }
+
+    const confirmacion = await solicitarMotivoCambioEstado(this.cambioEstadoDialog, {
+      title: 'Resolver licencia',
+      message: `Vas a marcar la licencia de ${item.usuario?.nombre ?? item.usuarioId} como ${this.etiquetaEstado(estado)}.`,
+      estadoAnterior: base ? this.etiquetaEstado(base.estado) : this.etiquetaEstado(item.estado),
+      estadoNuevo: this.etiquetaEstado(estado),
+    });
+    if (!confirmacion) return;
+
     this.api
-      .cambiarEstado(item.id, estado, this.observacionEdicion[item.id] ?? '')
+      .cambiarEstado(item.id, estado, confirmacion.motivo, confirmacion.fecha)
       .subscribe({
         next: () => {
           this.okMsg = `Estado actualizado para licencia #${item.id}.`;
+          this.observacionEdicion[item.id] = confirmacion.motivo;
           this.cargarGestion();
         },
         error: (e) => {
-          this.error = e?.error?.error ?? 'No se pudo actualizar estado.';
+          this.error = e?.error?.error ?? e?.error?.message ?? 'No se pudo actualizar estado.';
         },
       });
   }
 
-  setFiltro(estado: '' | LicenciaEstado): void {
+  async setFiltro(estado: '' | LicenciaEstado): Promise<void> {
+    const ok = await this.confirmarSiHayResolucionPendiente(
+      'Tienes cambios sin guardar al resolver licencias. Si cambias el filtro se descartarán.',
+    );
+    if (!ok) return;
     this.filtroGestion = estado;
     this.paginaGestion = 1;
   }
 
-  limpiarFiltrosGestion(): void {
+  async limpiarFiltrosGestion(): Promise<void> {
+    const ok = await this.confirmarSiHayResolucionPendiente(
+      'Tienes cambios sin guardar al resolver licencias. Si limpias los filtros se descartarán.',
+    );
+    if (!ok) return;
     this.filtroGestion = '';
     this.filtroGestionTexto = '';
     this.filtroGestionDesde = '';
@@ -344,7 +440,11 @@ export class LicenciasPageComponent implements OnInit {
     this.paginaHistorial = 1;
   }
 
-  cambiarPaginaGestion(delta: number): void {
+  async cambiarPaginaGestion(delta: number): Promise<void> {
+    const ok = await this.confirmarSiHayResolucionPendiente(
+      'Tienes observaciones o estados sin guardar. Si cambias de página se descartarán.',
+    );
+    if (!ok) return;
     const next = this.paginaGestion + delta;
     if (next < 1 || next > this.totalPaginasGestion) {
       return;
@@ -353,12 +453,36 @@ export class LicenciasPageComponent implements OnInit {
   }
 
   abrirModalNuevaSolicitud(): void {
+    this.limpiarFormulario();
     this.modalNuevaSolicitudAbierta = true;
     this.error = null;
   }
 
   cerrarModalNuevaSolicitud(): void {
     this.modalNuevaSolicitudAbierta = false;
+  }
+
+  private solicitudTieneDatosSinGuardar(): boolean {
+    return !!(
+      this.form.fechaInicio?.trim() ||
+      this.form.fechaTermino?.trim() ||
+      this.form.motivo?.trim() ||
+      this.adjuntoFile
+    );
+  }
+
+  solicitudTieneCambios(): boolean {
+    return this.controlSolicitud.tieneCambios();
+  }
+
+  async intentarCerrarModalNuevaSolicitud(): Promise<void> {
+    const ok = await confirmarDescartarCambios(this.confirmDialog, this.solicitudTieneDatosSinGuardar(), {
+      title: 'Cerrar solicitud',
+      message: 'Tienes una solicitud en curso. Si cierras se perderán los datos ingresados. ¿Deseas continuar?',
+    });
+    if (!ok) return;
+    this.limpiarFormulario();
+    this.cerrarModalNuevaSolicitud();
   }
 
   setEstadoRapido(item: LicenciaMedicaDto, estado: LicenciaEstado): void {
@@ -442,6 +566,7 @@ export class LicenciasPageComponent implements OnInit {
     this.adjuntoError = null;
     this.progresoCarga = 0;
     this.liberarPreviewAdjunto();
+    this.controlSolicitud.marcarLimpio();
   }
 
   etiquetaEstado(estado: LicenciaEstado): string {
@@ -449,6 +574,28 @@ export class LicenciasPageComponent implements OnInit {
     if (estado === 'RECHAZADA') return 'Rechazada';
     if (estado === 'ANULADA') return 'Anulada';
     return 'Pendiente';
+  }
+
+  /** N° correlativo por año calendario (orden de creación), más legible que el UUID. */
+  correlativoLicencia(licencia: LicenciaMedicaDto, lista: LicenciaMedicaDto[]): string {
+    const anio = this.anioLicencia(licencia);
+    const delAnio = lista
+      .filter((l) => this.anioLicencia(l) === anio)
+      .sort((a, b) => {
+        const ta = new Date(a.createdAt || a.fechaInicio).getTime();
+        const tb = new Date(b.createdAt || b.fechaInicio).getTime();
+        if (ta !== tb) return ta - tb;
+        return a.id.localeCompare(b.id);
+      });
+    const idx = delAnio.findIndex((l) => l.id === licencia.id);
+    const numero = idx >= 0 ? idx + 1 : delAnio.length + 1;
+    return `N° ${numero}/${anio}`;
+  }
+
+  private anioLicencia(licencia: LicenciaMedicaDto): number {
+    const ref = licencia.createdAt || licencia.fechaInicio;
+    const d = new Date(ref);
+    return Number.isNaN(d.getTime()) ? new Date().getFullYear() : d.getFullYear();
   }
 
   claseEstado(estado: LicenciaEstado): string {
@@ -466,7 +613,7 @@ export class LicenciasPageComponent implements OnInit {
     }
   }
 
-  etiquetaResumen(usuarioId: number): string {
+  etiquetaResumen(usuarioId: string): string {
     if (this.resumen.conLicencia.some((u) => u.id === usuarioId)) {
       return 'Con licencia';
     }
@@ -474,6 +621,87 @@ export class LicenciasPageComponent implements OnInit {
       return 'Mandó permiso';
     }
     return 'Sin permiso';
+  }
+
+  aplicarFiltrosHistorial(): void {
+    this.paginaHistorial = 1;
+  }
+
+  actualizarHistorialLicencias(): void {
+    this.cargarTodo();
+  }
+
+  exportarHistorialExcel(): void {
+    const rows = this.historialFiltrado;
+    if (rows.length === 0) return;
+    const cols = this.puedeGestionar
+      ? ['Solicitante', 'RUT', 'Período inicio', 'Período término', 'Motivo', 'Estado', 'Resolución', 'Resuelto por']
+      : ['Período inicio', 'Período término', 'Motivo', 'Estado', 'Resolución'];
+    const body = rows.map((l) => {
+      const rp = l.resueltoPor;
+      const resueltoPor = rp?.nombre ?? '';
+      if (this.puedeGestionar) {
+        return [
+          l.usuario?.nombre || `Usuario #${l.usuarioId}`,
+          l.usuario?.rut ?? '',
+          this.fecha(l.fechaInicio),
+          this.fecha(l.fechaTermino),
+          l.motivo,
+          this.etiquetaEstado(l.estado),
+          l.observacionResolucion || '',
+          resueltoPor,
+        ];
+      }
+      return [
+        this.fecha(l.fechaInicio),
+        this.fecha(l.fechaTermino),
+        l.motivo,
+        this.etiquetaEstado(l.estado),
+        l.observacionResolucion || '',
+      ];
+    });
+    exportarExcelSidep({
+      titulo: 'SIDEP · Historial de licencias médicas',
+      meta: [`Registros: ${rows.length}`],
+      columnas: cols,
+      filas: body,
+      nombreHoja: 'Licencias',
+      nombreArchivo: `SIDEP-historial-licencias-${new Date().toISOString().slice(0, 10)}.xlsx`,
+      anchosCols: this.puedeGestionar ? [22, 14, 12, 12, 36, 12, 28, 20] : [12, 12, 40, 12, 30],
+    });
+  }
+
+  exportarHistorialPdf(): void {
+    const rows = this.historialFiltrado;
+    if (rows.length === 0) return;
+    const columnas = this.puedeGestionar
+      ? ['Solicitante', 'Período', 'Motivo', 'Estado', 'Resolución']
+      : ['Período', 'Motivo', 'Estado', 'Resolución'];
+    const filas = rows.map((l) =>
+      this.puedeGestionar
+        ? [
+            l.usuario?.nombre || `Usuario #${l.usuarioId}`,
+            `${this.fecha(l.fechaInicio)} — ${this.fecha(l.fechaTermino)}`,
+            (l.motivo ?? '').slice(0, 120),
+            this.etiquetaEstado(l.estado),
+            (l.observacionResolucion ?? '').slice(0, 80),
+          ]
+        : [
+            `${this.fecha(l.fechaInicio)} — ${this.fecha(l.fechaTermino)}`,
+            (l.motivo ?? '').slice(0, 160),
+            this.etiquetaEstado(l.estado),
+            (l.observacionResolucion ?? '').slice(0, 80),
+          ],
+    );
+    void this.pdfExport.exportarHistorialTabla({
+      titulo: 'Historial general de licencias',
+      subtitulo: 'SIDEP · Licencias médicas',
+      columnas,
+      filas,
+      segmentosNombre: ['Licencias', 'Historial'],
+      landscape: true,
+      resumen: [`Total registros: ${rows.length}`],
+    });
   }
 
   descargarLicenciaPdf(item: LicenciaMedicaDto): void {

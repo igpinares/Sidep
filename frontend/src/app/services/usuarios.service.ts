@@ -1,6 +1,7 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
-import { Observable } from 'rxjs';
+import { Observable, catchError, of, shareReplay, tap } from 'rxjs';
+import { apiUrl } from '../utils/api-url.util';
 import type {
   UsuarioActualizarDto,
   UsuarioCrearDto,
@@ -12,35 +13,86 @@ import type {
 @Injectable({ providedIn: 'root' })
 export class UsuariosService {
   private readonly http = inject(HttpClient);
+  private readonly base = apiUrl('usuarios');
+  private listarCache$?: Observable<UsuarioListaDto[]>;
+  private selectorCache$?: Observable<UsuarioListaDto[]>;
 
-  listar(): Observable<UsuarioListaDto[]> {
-    return this.http.get<UsuarioListaDto[]>('/api/usuarios');
+  listar(force = false): Observable<UsuarioListaDto[]> {
+    if (force || !this.listarCache$) {
+      this.listarCache$ = this.http
+        .get<UsuarioListaDto[]>(this.base)
+        .pipe(shareReplay({ bufferSize: 1, refCount: false }));
+    }
+    return this.listarCache$;
+  }
+
+  invalidarCache(): void {
+    this.listarCache$ = undefined;
+    this.selectorCache$ = undefined;
+  }
+
+  /** Usuarios activos para selects (accesible a cualquier rol autenticado). */
+  selectorObac(force = false): Observable<UsuarioListaDto[]> {
+    if (force || !this.selectorCache$) {
+      this.selectorCache$ = this.http
+        .get<UsuarioListaDto[]>(apiUrl('usuarios', 'selector'))
+        .pipe(shareReplay({ bufferSize: 1, refCount: false }));
+    }
+    return this.selectorCache$;
+  }
+
+  /** Selector tolerante: /selector → listado completo → vacío. */
+  voluntariosParaSelect(): Observable<UsuarioListaDto[]> {
+    return this.selectorObac().pipe(
+      catchError(() => this.listar().pipe(catchError(() => of([] as UsuarioListaDto[])))),
+    );
   }
 
   metricas(): Observable<UsuariosMetricasDto> {
-    return this.http.get<UsuariosMetricasDto>('/api/usuarios/metricas');
+    return this.http.get<UsuariosMetricasDto>(apiUrl('usuarios', 'metricas'));
   }
 
-  listarPagina(page: number, pageSize: number, q?: string): Observable<UsuariosPaginaDto> {
+  listarPagina(
+    page: number,
+    pageSize: number,
+    q?: string,
+    estado?: string,
+    tipoVoluntario?: string,
+    cargo?: string
+  ): Observable<UsuariosPaginaDto> {
     let params = new HttpParams().set('page', String(page)).set('pageSize', String(pageSize));
     const t = (q ?? '').trim();
     if (t) params = params.set('q', t);
-    return this.http.get<UsuariosPaginaDto>('/api/usuarios/pagina', { params });
+    const est = (estado ?? '').trim();
+    if (est) params = params.set('estado', est);
+    const tv = (tipoVoluntario ?? '').trim();
+    if (tv) params = params.set('tipoVoluntario', tv);
+    const car = (cargo ?? '').trim();
+    if (car) params = params.set('cargo', car);
+    return this.http.get<UsuariosPaginaDto>(apiUrl('usuarios', 'pagina'), { params });
   }
 
-  obtener(id: number): Observable<UsuarioListaDto> {
-    return this.http.get<UsuarioListaDto>(`/api/usuarios/${id}`);
+  obtener(rut: string): Observable<UsuarioListaDto> {
+    return this.http.get<UsuarioListaDto>(apiUrl('usuarios', rut));
   }
 
   crear(payload: UsuarioCrearDto): Observable<UsuarioListaDto> {
-    return this.http.post<UsuarioListaDto>('/api/usuarios', payload);
+    return this.http.post<UsuarioListaDto>(this.base, payload).pipe(tap(() => this.invalidarCache()));
   }
 
-  actualizar(id: number, payload: UsuarioActualizarDto): Observable<UsuarioListaDto> {
-    return this.http.patch<UsuarioListaDto>(`/api/usuarios/${id}`, payload);
+  actualizar(rut: string, payload: UsuarioActualizarDto): Observable<UsuarioListaDto> {
+    return this.http
+      .patch<UsuarioListaDto>(apiUrl('usuarios', rut), payload)
+      .pipe(tap(() => this.invalidarCache()));
   }
 
-  eliminar(id: number): Observable<{ ok: boolean; softDeleted?: boolean; message?: string }> {
-    return this.http.delete<{ ok: boolean; softDeleted?: boolean; message?: string }>(`/api/usuarios/${id}`);
+  eliminar(rut: string): Observable<{ ok: boolean; softDeleted?: boolean; message?: string }> {
+    return this.http
+      .delete<{ ok: boolean; softDeleted?: boolean; message?: string }>(apiUrl('usuarios', rut))
+      .pipe(tap(() => this.invalidarCache()));
+  }
+
+  resetPassword(rut: string): Observable<{ success: boolean; message: string }> {
+    return this.http.patch<{ success: boolean; message: string }>(apiUrl('usuarios', rut, 'reset-password'), {});
   }
 }

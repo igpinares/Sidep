@@ -1,20 +1,39 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject } from '@angular/core';
+import { Component, DestroyRef, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { forkJoin } from 'rxjs';
+import { forkJoin, catchError, of } from 'rxjs';
 import type { UsuarioListaDto } from '../../models/usuario.dto';
 import { BolsosTraumaService } from '../../services/bolsos-trauma.service';
 import { ChecklistsService } from '../../services/checklists.service';
 import { ConfirmDialogService } from '../../services/confirm-dialog.service';
 import { PdfExportService } from '../../services/pdf-export.service';
 import { ToastService } from '../../services/toast.service';
+import { BorradorLocalService } from '../../services/borrador-local.service';
 import { UsuariosService } from '../../services/usuarios.service';
 import { AuthService } from '../../services/auth.service';
 import { SignaturePadComponent } from '../../shared/signature-pad.component';
+import { SidDateInputComponent } from '../../shared/sid-date-input.component';
 import { SidepIconsModule } from '../../shared/sidep-icons.module';
 import { firmaEfectiva } from '../../utils/firma-resolver';
+import { filtrarUsuariosChecklist } from '../../utils/usuarios-checklist.util';
+import { confirmarDescartarCambios } from '../../utils/confirmar-descartar.util';
+import { crearControlEdicionPendiente } from '../../utils/edicion-pendiente.util';
+import {
+  mensajeCantidadChecklistInvalida,
+  normalizarCantidadChecklist,
+} from '../../utils/checklist-cantidad.util';
+import type { ComponenteConEdicionPendiente } from '../../guards/edicion-pendiente.guard';
+import { registrarEdicionPendienteGlobal } from '../../utils/registrar-edicion-pendiente-global.util';
 import { ubicacionesPlantillaTraumaOficial } from './trauma-plantilla-oficial';
+import { SidEdicionPendienteBannerComponent } from '../../shared/sid-edicion-pendiente-banner.component';
+import { SidPlantillaEdicionBannerComponent } from '../../shared/sid-plantilla-edicion-banner.component';
+import { nombreListaSoloPersona } from '../usuarios/usuario-registro.constants';
+import type { EstadoChecklist } from '../../models/checklist.dto';
+import { calcularEstadoChecklist, etiquetaEstadoChecklist } from '../../utils/checklist-estado';
+import { manejarErrorGuardadoConBorradorLocal, formatearFechaBorradorLocal } from '../../utils/borrador-local.util';
+import { CambioEstadoDialogService } from '../../services/cambio-estado-dialog.service';
+import { solicitarMotivoCambioEstado } from '../../utils/cambio-estado.util';
 
 type MaterialItem = {
   id: string;
@@ -128,10 +147,13 @@ function fusionarBolsosConPlantillaCanon(bolsos: Bolso[], unidad: string): Bolso
 @Component({
   selector: 'app-bolso-trauma-registro',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, SidepIconsModule, SignaturePadComponent],
+  imports: [CommonModule, FormsModule, RouterLink, SidepIconsModule, SignaturePadComponent, SidDateInputComponent, SidEdicionPendienteBannerComponent, SidPlantillaEdicionBannerComponent],
   templateUrl: './bolso-trauma-registro.component.html',
 })
-export class BolsoTraumaRegistroComponent implements OnInit {
+export class BolsoTraumaRegistroComponent implements OnInit, ComponenteConEdicionPendiente {
+  readonly nombreListaSoloPersona = nombreListaSoloPersona;
+  readonly etiquetaEstadoChecklist = etiquetaEstadoChecklist;
+
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly bolsosApi = inject(BolsosTraumaService);
@@ -140,18 +162,27 @@ export class BolsoTraumaRegistroComponent implements OnInit {
   private readonly confirmDialog = inject(ConfirmDialogService);
   private readonly pdf = inject(PdfExportService);
   private readonly toast = inject(ToastService);
+  private readonly borradorLocal = inject(BorradorLocalService);
+  private readonly cambioEstadoDialog = inject(CambioEstadoDialogService);
+  estadoChecklistUi: EstadoChecklist = 'PENDIENTE';
   private readonly auth = inject(AuthService);
+
+  constructor() {
+    const destroyRef = inject(DestroyRef);
+    registrarEdicionPendienteGlobal(destroyRef, () => this.tieneEdicionPendiente());
+  }
 
   unidad = 'R-1';
   nombreCarro = '';
   bolsoNumero = 1;
   usuarios: UsuarioListaDto[] = [];
-  cuarteleroId: number | '' = '';
+  cuarteleroId: string = '';
   nombreInspector = '';
   grupoGuardia = '';
   /** Fecha planificada de inspección (YYYY-MM-DD). */
   fechaInspeccion = '';
   observaciones = '';
+  estadoChecklistSeleccionado: EstadoChecklist = 'PENDIENTE';
   /** Firma OBAC (PNG data URL). */
   firmaDataUrl = '';
   /** Firma del inspector (PNG data URL). */
@@ -170,26 +201,71 @@ export class BolsoTraumaRegistroComponent implements OnInit {
   editandoPlantilla = false;
   guardandoPlantilla = false;
   motivoEdicionPlantilla = '';
+  private snapshotPlantillaBolso: Bolso[] | null = null;
+  private snapshotPlantillaBolsoJson = '';
   /** Acordeón por compartimiento (índice); true = expandido. */
   private ubicacionesExpandidas: Record<number, boolean> = {};
+  private registroHistorialId: string | null = null;
+  private esRegistroNuevo = true;
+
+  private readonly controlEdicion = crearControlEdicionPendiente(() => ({
+    cuarteleroId: this.cuarteleroId,
+    nombreInspector: this.nombreInspector,
+    grupoGuardia: this.grupoGuardia,
+    fechaInspeccion: this.fechaInspeccion,
+    observaciones: this.observaciones,
+    bolsos: this.bolsos,
+    firmaDataUrl: this.firmaDataUrl,
+    firmaInspectorDataUrl: this.firmaInspectorDataUrl,
+  }));
+
+  tieneEdicionPendiente(): boolean {
+    if (this.loading || this.saving || this.savingBorrador) return false;
+    if (this.editandoPlantilla && this.plantillaBolsoTieneCambios()) return true;
+    return this.controlEdicion.tieneCambios();
+  }
+
+  registroTieneCambios(): boolean {
+    if (this.editandoPlantilla) return this.plantillaBolsoTieneCambios();
+    return this.controlEdicion.tieneCambios();
+  }
+
+  get puedeEditarEstadoChecklist(): boolean {
+    const rol = this.auth.usuarioActual?.rol?.toUpperCase() ?? '';
+    return rol === 'ADMIN' || rol === 'CAPITAN' || rol === 'TENIENTE';
+  }
+
+  estadoChecklistSugeridoBolso(): EstadoChecklist {
+    const { total, ok } = this.totalesBolsoActual();
+    return calcularEstadoChecklist(total, ok, this.observaciones);
+  }
 
   ngOnInit(): void {
     this.unidad = this.route.snapshot.paramMap.get('unidad') ?? 'R-1';
     const q = Number(this.route.snapshot.queryParamMap.get('bolso') ?? '1');
     this.bolsoNumero = Number.isFinite(q) && q > 0 ? q : 1;
-    const hoy = new Date().toISOString().slice(0, 10);
-    this.fechaInspeccion = hoy;
+    this.registroHistorialId = this.route.snapshot.queryParamMap.get('registro');
+    this.esRegistroNuevo = !this.registroHistorialId;
+
+    const registroHistorial$ = this.registroHistorialId
+      ? this.bolsosApi.obtenerHistorialPorId(this.registroHistorialId).pipe(catchError(() => of(null)))
+      : of(null);
 
     forkJoin({
-      data: this.bolsosApi.obtenerUnidad(this.unidad),
-      usuarios: this.usuariosApi.listar(),
-      plantilla: this.checklistsApi.obtenerPlantilla('TRAUMA', this.unidad),
+      data: this.bolsosApi.obtenerUnidad(this.unidad).pipe(
+        catchError(() => of({ carro: { nombre: `Unidad ${this.unidad}` }, checklist: null })),
+      ),
+      usuarios: this.usuariosApi.voluntariosParaSelect().pipe(
+        catchError(() => of(this.usuariosDesdeSesion())),
+      ),
+      plantilla: (this.checklistsApi as any).obtenerPlantilla('TRAUMA', this.unidad).pipe(catchError(() => of(null))),
+      registroHistorial: registroHistorial$,
     }).subscribe({
-      next: ({ data, usuarios, plantilla }) => {
-        this.usuarios = usuarios;
-        this.nombreCarro = (data.carro.nombre ?? '').trim() || '—';
+      next: ({ data, usuarios, plantilla, registroHistorial }) => {
+        this.usuarios = filtrarUsuariosChecklist(usuarios?.length ? usuarios : this.usuariosDesdeSesion());
+        this.nombreCarro = (data?.carro?.nombre ?? '').trim() || `Unidad ${this.unidad}`;
 
-        const checklist = data.checklist;
+        const checklist = registroHistorial ?? (this.esRegistroNuevo ? null : data?.checklist);
         const detalle = checklist?.detalle as {
           bolsos?: Bolso[];
           fecha?: string;
@@ -209,38 +285,119 @@ export class BolsoTraumaRegistroComponent implements OnInit {
         if (unidadConCatalogoTraumaCompleto(this.unidad)) {
           this.bolsos = fusionarBolsosConPlantillaCanon(this.bolsos, this.unidad);
         }
-
-        if (checklist?.inspector) this.nombreInspector = checklist.inspector;
-        if (checklist?.grupoGuardia) this.grupoGuardia = checklist.grupoGuardia;
-        if (checklist?.observaciones) this.observaciones = checklist.observaciones;
-        if (checklist?.cuarteleroId && usuarios.some((u) => u.id === checklist.cuarteleroId)) {
-          this.cuarteleroId = checklist.cuarteleroId;
-        } else if (usuarios.length > 0) {
-          this.cuarteleroId = usuarios[0].id;
+        if (this.esRegistroNuevo) {
+          this.bolsos = this.reiniciarCantidadesActualesBolsos(this.bolsos);
         }
 
-        const fi = detalle?.fechaInspeccion ?? detalle?.fecha;
-        if (fi && /^\d{4}-\d{2}-\d{2}/.test(fi)) {
-          this.fechaInspeccion = fi.slice(0, 10);
+        if (this.esRegistroNuevo) {
+          this.limpiarCamposRegistroBolso();
+        } else {
+          this.aplicarCamposRegistroBolso(checklist, detalle);
         }
 
-        const fFirma = checklist?.firmaOficial?.trim();
-        if (fFirma?.startsWith('data:image')) {
-          this.firmaDataUrl = fFirma;
-          this.fechaCierreChecklist = checklist?.fecha ?? null;
-        }
-        const fInsp = checklist?.firmaInspector?.trim();
-        if (fInsp?.startsWith('data:image')) {
-          this.firmaInspectorDataUrl = fInsp;
-        }
-
+        this.controlEdicion.marcarLimpio();
+        this.estadoChecklistSeleccionado = this.estadoChecklistSugeridoBolso();
+        this.estadoChecklistUi = this.estadoChecklistSeleccionado;
         this.loading = false;
+        void this.ofrecerRestaurarBorradorLocal();
       },
       error: () => {
+        this.usuarios = [];
+        this.bolsos = defaultBolsos(this.unidad);
         this.error = 'No se pudo cargar el registro del bolso de trauma.';
         this.loading = false;
       },
     });
+  }
+
+  private limpiarCamposRegistroBolso(): void {
+    this.nombreInspector = '';
+    this.grupoGuardia = '';
+    this.observaciones = '';
+    this.cuarteleroId = '';
+    this.fechaInspeccion = '';
+    this.firmaDataUrl = '';
+    this.firmaInspectorDataUrl = '';
+    this.fechaCierreChecklist = null;
+  }
+
+  private aplicarCamposRegistroBolso(
+    checklist: {
+      inspector?: string | null;
+      grupoGuardia?: string | null;
+      observaciones?: string | null;
+      cuarteleroId?: string | null;
+      cuartelero?: { id?: string | null; rut?: string | null } | null;
+      firmaOficial?: string | null;
+      firmaInspector?: string | null;
+      fecha?: string | null;
+    } | null,
+    detalle: { fecha?: string; fechaInspeccion?: string } | null,
+  ): void {
+    if (checklist?.inspector) this.nombreInspector = checklist.inspector;
+    if (checklist?.grupoGuardia) this.grupoGuardia = checklist.grupoGuardia;
+    if (checklist?.observaciones) this.observaciones = checklist.observaciones;
+
+    const cuarteleroRef = checklist?.cuarteleroId ?? checklist?.cuartelero?.id ?? checklist?.cuartelero?.rut;
+    if (cuarteleroRef) {
+      const id = String(cuarteleroRef);
+      const match = this.usuarios.find((u) => u.id === id || u.rut === id);
+      this.cuarteleroId = match?.id ?? id;
+    }
+
+    const fi = detalle?.fechaInspeccion ?? detalle?.fecha;
+    if (fi && /^\d{4}-\d{2}-\d{2}/.test(fi)) {
+      this.fechaInspeccion = fi.slice(0, 10);
+    }
+
+    const fFirma = checklist?.firmaOficial?.trim();
+    if (fFirma?.startsWith('data:image')) {
+      this.firmaDataUrl = fFirma;
+      this.fechaCierreChecklist = checklist?.fecha ?? null;
+    }
+    const fInsp = checklist?.firmaInspector?.trim();
+    if (fInsp?.startsWith('data:image')) {
+      this.firmaInspectorDataUrl = fInsp;
+    }
+  }
+
+  /** Si la API de usuarios falla, permite al menos seleccionar al usuario de la sesión. */
+  private usuariosDesdeSesion(): UsuarioListaDto[] {
+    const u = this.auth.usuarioActual;
+    if (!u?.rut) return [];
+    const nombre = (u.nombre ?? '').trim() || 'Usuario de sesión';
+    const ahora = new Date().toISOString();
+    return [
+      {
+        id: u.rut,
+        rut: u.rut,
+        nombre,
+        rol: u.rol ?? 'VOLUNTARIOS',
+        email: null,
+        telefono: null,
+        activo: true,
+        nombres: nombre,
+        apellidoPaterno: null,
+        apellidoMaterno: null,
+        nacionalidad: null,
+        grupoSanguineo: null,
+        direccion: null,
+        region: null,
+        comuna: null,
+        actividad: null,
+        fechaNacimiento: null,
+        fechaIngreso: null,
+        tipoVoluntario: null,
+        cuerpoBombero: null,
+        compania: null,
+        estadoVoluntario: null,
+        cargoOficialidad: null,
+        observacionesRegistro: null,
+        firmaImagen: null,
+        createdAt: ahora,
+        updatedAt: ahora,
+      },
+    ];
   }
 
   get bolsoActual(): Bolso {
@@ -292,6 +449,7 @@ export class BolsoTraumaRegistroComponent implements OnInit {
   }
 
   agregarMaterial(ubicacionIndex: number): void {
+    if (!this.editandoPlantilla) return;
     this.bolsoActual.ubicaciones[ubicacionIndex]?.materiales.push({
       id: crypto.randomUUID(),
       nombre: '',
@@ -299,6 +457,35 @@ export class BolsoTraumaRegistroComponent implements OnInit {
       cantidadOptima: 1,
       cantidadActual: 0,
     });
+    this.toast.info('Material agregado a la plantilla. Completa nombre y cantidades mín./ópt.');
+  }
+
+  onCantidadActualChange(material: MaterialItem, valor: unknown): void {
+    material.cantidadActual = normalizarCantidadChecklist(valor);
+  }
+
+  onCantidadMinimaChange(material: MaterialItem, valor: unknown): void {
+    material.cantidadMinima = normalizarCantidadChecklist(valor);
+  }
+
+  onCantidadOptimaChange(material: MaterialItem, valor: unknown): void {
+    material.cantidadOptima = normalizarCantidadChecklist(valor);
+  }
+
+  private serializarPlantillaBolso(bolsos: Bolso[]): string {
+    return JSON.stringify(
+      bolsos.map((b) => ({
+        numero: b.numero,
+        ubicaciones: b.ubicaciones.map((u) => ({
+          nombre: u.nombre,
+          materiales: u.materiales.map((m) => ({
+            nombre: m.nombre,
+            cantidadMinima: normalizarCantidadChecklist(m.cantidadMinima),
+            cantidadOptima: normalizarCantidadChecklist(m.cantidadOptima),
+          })),
+        })),
+      })),
+    );
   }
 
   get puedeEditarPlantilla(): boolean {
@@ -307,11 +494,45 @@ export class BolsoTraumaRegistroComponent implements OnInit {
   }
 
   activarEdicionPlantilla(): void {
+    this.error = null;
+    this.mensajeFlash = null;
     this.motivoEdicionPlantilla = '';
+    this.snapshotPlantillaBolso = JSON.parse(JSON.stringify(this.bolsos)) as Bolso[];
+    this.snapshotPlantillaBolsoJson = this.serializarPlantillaBolso(this.bolsos);
     this.editandoPlantilla = true;
+    this.toast.info('Modo edición de plantilla activado. Guarda los cambios con «Guardar plantilla».');
+  }
+
+  private reiniciarCantidadesActualesBolsos(bolsos: Bolso[]): Bolso[] {
+    return bolsos.map((b) => ({
+      ...b,
+      ubicaciones: b.ubicaciones.map((u) => ({
+        ...u,
+        materiales: u.materiales.map((m) => ({ ...m, cantidadActual: 0 })),
+      })),
+    }));
   }
 
   cancelarEdicionPlantilla(): void {
+    void this.intentarCancelarEdicionPlantilla();
+  }
+
+  private plantillaBolsoTieneCambios(): boolean {
+    if (!this.snapshotPlantillaBolsoJson) return false;
+    return this.serializarPlantillaBolso(this.bolsos) !== this.snapshotPlantillaBolsoJson;
+  }
+
+  async intentarCancelarEdicionPlantilla(): Promise<void> {
+    const ok = await confirmarDescartarCambios(this.confirmDialog, this.plantillaBolsoTieneCambios(), {
+      title: 'Salir de edición de plantilla',
+      message: 'Hay cambios en la plantilla del bolso sin guardar. ¿Deseas descartarlos?',
+    });
+    if (!ok) return;
+    if (this.snapshotPlantillaBolso) {
+      this.bolsos = JSON.parse(JSON.stringify(this.snapshotPlantillaBolso)) as Bolso[];
+    }
+    this.snapshotPlantillaBolso = null;
+    this.snapshotPlantillaBolsoJson = '';
     this.motivoEdicionPlantilla = '';
     this.editandoPlantilla = false;
   }
@@ -324,6 +545,13 @@ export class BolsoTraumaRegistroComponent implements OnInit {
 
   guardarPlantillaTrauma(): void {
     if (!this.puedeEditarPlantilla || this.guardandoPlantilla) return;
+    const v = this.validarPlantillaBolso();
+    if (v) {
+      this.error = v;
+      this.toast.error(v);
+      return;
+    }
+    this.error = null;
     this.guardandoPlantilla = true;
     const ref = this.bolsos.find((b) => b.numero === this.bolsoNumero) ?? this.bolsos[0] ?? bolsoPlantillaOficial(1);
     const ubicTpl = ref.ubicaciones.map((u) => ({
@@ -344,17 +572,20 @@ export class BolsoTraumaRegistroComponent implements OnInit {
         })),
       })),
     };
-    this.checklistsApi.guardarPlantilla('TRAUMA', this.unidad, plantilla).subscribe({
-      next: (ok) => {
+    (this.checklistsApi as any).guardarPlantilla('TRAUMA', this.unidad, plantilla).subscribe({
+      next: (ok : any) => {
         this.guardandoPlantilla = false;
         if (!ok) {
           this.toast.error('No se pudo guardar plantilla de trauma.');
           return;
         }
         this.editandoPlantilla = false;
+        this.snapshotPlantillaBolso = null;
+        this.snapshotPlantillaBolsoJson = '';
         const extra = this.motivoEdicionPlantilla.trim();
         this.motivoEdicionPlantilla = '';
-        this.toast.exito(extra ? `Plantilla de trauma guardada. Motivo: ${extra}` : 'Plantilla de trauma guardada.');
+        this.controlEdicion.marcarLimpio();
+        this.toast.exito(extra ? `Plantilla de trauma guardada. Motivo: ${extra}` : 'Plantilla de trauma guardada correctamente.');
       },
       error: () => {
         this.guardandoPlantilla = false;
@@ -451,16 +682,31 @@ export class BolsoTraumaRegistroComponent implements OnInit {
     );
   }
 
-  private totalesTodosLosBolsos(): { total: number; ok: number } {
+  private totalesBolsoActual(): { total: number; ok: number } {
+    return { total: this.totalMateriales(), ok: this.materialesMinimosOk() };
+  }
+
+  validarPlantillaBolso(): string | null {
     const flat = this.bolsos.flatMap((b) => b.ubicaciones.flatMap((u) => u.materiales));
-    const total = flat.length;
-    const ok = flat.filter((m) => m.cantidadActual >= m.cantidadMinima).length;
-    return { total, ok };
+    if (flat.length === 0) {
+      return 'La plantilla debe incluir al menos un material.';
+    }
+    for (const m of flat) {
+      if (!m.nombre.trim()) {
+        return 'Todo material de la plantilla debe tener nombre.';
+      }
+      const min = mensajeCantidadChecklistInvalida(m.cantidadMinima);
+      if (min) return min;
+      const opt = mensajeCantidadChecklistInvalida(m.cantidadOptima);
+      if (opt) return opt;
+    }
+    return null;
   }
 
   validarBolsoCompleto(): string | null {
+    if (this.editandoPlantilla) return null;
     if (this.cuarteleroId === '') {
-      return 'Selecciona un oficial responsable (OBAC).';
+      return 'Selecciona un voluntario responsable (OBAC).';
     }
     if (!this.nombreInspector.trim()) {
       return 'Indica el nombre del inspector o clave.';
@@ -477,17 +723,16 @@ export class BolsoTraumaRegistroComponent implements OnInit {
     if (!this.firmaResueltaInspector()) {
       return 'La firma del inspector es obligatoria.';
     }
-    const flat = this.bolsos.flatMap((b) => b.ubicaciones.flatMap((u) => u.materiales));
+    const flat = this.bolsoActual.ubicaciones.flatMap((u) => u.materiales);
     if (flat.length === 0) {
-      return 'No hay materiales registrados en los bolsos.';
+      return 'No hay materiales registrados en el bolso seleccionado.';
     }
     for (const m of flat) {
       if (!m.nombre.trim()) {
         return 'Todo material debe tener nombre indicado.';
       }
-      if (m.cantidadActual < m.cantidadMinima) {
-        return 'Completa todos los materiales: cantidad actual debe ser al menos el mínimo en todos los bolsos.';
-      }
+      const actual = mensajeCantidadChecklistInvalida(m.cantidadActual);
+      if (actual) return actual;
     }
     return null;
   }
@@ -505,6 +750,75 @@ export class BolsoTraumaRegistroComponent implements OnInit {
     }, 3800);
   }
 
+  private payloadBorradorLocal() {
+    return {
+      cuarteleroId: this.cuarteleroId,
+      nombreInspector: this.nombreInspector,
+      grupoGuardia: this.grupoGuardia,
+      observaciones: this.observaciones,
+      fechaInspeccion: this.fechaInspeccion,
+      bolsoNumero: this.bolsoNumero,
+      bolsos: this.bolsos,
+      firmaOficial: this.firmaResueltaObac() || null,
+      firmaInspector: this.firmaResueltaInspector() || null,
+      estadoChecklistSeleccionado: this.estadoChecklistSeleccionado,
+    };
+  }
+
+  private async ofrecerRestaurarBorradorLocal(): Promise<void> {
+    const saved = this.borradorLocal.obtener<ReturnType<BolsoTraumaRegistroComponent['payloadBorradorLocal']>>(
+      'bolso-trauma',
+      this.unidad,
+    );
+    if (!saved) return;
+    const ok = await this.confirmDialog.abrir({
+      title: 'Borrador sin conexión',
+      message: `Hay un borrador del bolso trauma guardado en este dispositivo (${formatearFechaBorradorLocal(saved.meta.guardadoEn)}). ¿Restaurarlo?`,
+      confirmText: 'Restaurar',
+      cancelText: 'Descartar',
+    });
+    if (!ok) {
+      this.borradorLocal.eliminar('bolso-trauma', this.unidad);
+      return;
+    }
+    const p = saved.payload;
+    this.cuarteleroId = p.cuarteleroId ?? this.cuarteleroId;
+    this.nombreInspector = p.nombreInspector ?? this.nombreInspector;
+    this.grupoGuardia = p.grupoGuardia ?? '';
+    this.observaciones = p.observaciones ?? '';
+    this.fechaInspeccion = p.fechaInspeccion ?? this.fechaInspeccion;
+    this.bolsoNumero = p.bolsoNumero ?? this.bolsoNumero;
+    this.bolsos = p.bolsos ?? this.bolsos;
+    if (p.firmaOficial?.startsWith('data:image')) this.firmaDataUrl = p.firmaOficial;
+    if (p.firmaInspector?.startsWith('data:image')) this.firmaInspectorDataUrl = p.firmaInspector;
+    if (p.estadoChecklistSeleccionado) {
+      this.estadoChecklistSeleccionado = p.estadoChecklistSeleccionado;
+      this.estadoChecklistUi = p.estadoChecklistSeleccionado;
+    }
+    this.toast.exito('Borrador local restaurado. Recuerda sincronizarlo con el servidor.');
+    this.controlEdicion.marcarLimpio();
+  }
+
+  async cambiarEstadoChecklistSeleccionado(nuevo: EstadoChecklist): Promise<void> {
+    const anterior = this.estadoChecklistSeleccionado;
+    if (nuevo === anterior) {
+      this.estadoChecklistUi = anterior;
+      return;
+    }
+    const confirmacion = await solicitarMotivoCambioEstado(this.cambioEstadoDialog, {
+      title: 'Cambiar estado del bolso trauma',
+      message: `Unidad ${this.unidad}. El cambio manual queda registrado.`,
+      estadoAnterior: etiquetaEstadoChecklist(anterior),
+      estadoNuevo: etiquetaEstadoChecklist(nuevo),
+    });
+    if (!confirmacion) {
+      this.estadoChecklistUi = anterior;
+      return;
+    }
+    this.estadoChecklistSeleccionado = nuevo;
+    this.estadoChecklistUi = nuevo;
+  }
+
   guardarFinal(): void {
     const v = this.validarBolsoCompleto();
     if (v) {
@@ -520,36 +834,58 @@ export class BolsoTraumaRegistroComponent implements OnInit {
     if (obacId === '') {
       return;
     }
-    const { total, ok } = this.totalesTodosLosBolsos();
+    const { total, ok } = this.totalesBolsoActual();
     this.error = null;
     this.saving = true;
-    this.bolsosApi
-      .guardar(this.unidad, {
-        cuarteleroId: obacId,
-        inspector: this.nombreInspector,
-        grupoGuardia: this.grupoGuardia,
-        firmaOficial: this.firmaResueltaObac(),
-        firmaInspector: this.firmaResueltaInspector(),
-        observaciones: this.observaciones,
-        totalItems: total,
-        itemsOk: ok,
-        detalle: {
-          bolsos: this.bolsos,
-          fechaInspeccion: this.fechaInspeccion,
-          bolsoNumero: this.bolsoNumero,
-          borrador: false,
-        },
-      })
-      .subscribe({
+    const syncBody: Record<string, unknown> = {
+      cuarteleroId: obacId,
+      inspector: this.nombreInspector,
+      grupoGuardia: this.grupoGuardia,
+      firmaOficial: this.firmaResueltaObac(),
+      firmaInspector: this.firmaResueltaInspector(),
+      observaciones: this.observaciones,
+      totalItems: total,
+      itemsOk: ok,
+      estadoChecklist: this.estadoChecklistSeleccionado,
+      detalle: {
+        bolsos: this.bolsos,
+        fechaInspeccion: this.fechaInspeccion,
+        bolsoNumero: this.bolsoNumero,
+        borrador: false,
+        estadoChecklist: this.estadoChecklistSeleccionado,
+      },
+    };
+    this.bolsosApi.guardar(this.unidad, syncBody).subscribe({
         next: (reg) => {
+          this.borradorLocal.eliminar('bolso-trauma', this.unidad);
           this.saving = false;
           if (reg?.fecha) this.fechaCierreChecklist = reg.fecha;
+          this.controlEdicion.marcarLimpio();
           this.toast.exito('Checklist de bolso trauma guardado.');
           void this.router.navigate(['/bolso-trauma']);
         },
-        error: () => {
-          this.error = 'No se pudo guardar el checklist de bolso trauma.';
-          this.toast.error('No se pudo guardar el checklist de bolso trauma.');
+        error: (err) => {
+          if (
+            manejarErrorGuardadoConBorradorLocal(
+              this.borradorLocal,
+              this.toast,
+              'bolso-trauma',
+              this.unidad,
+              this.payloadBorradorLocal(),
+              err,
+              {
+                mensajeError: 'No se pudo guardar el checklist de bolso trauma.',
+                syncRequest: { kind: 'bolso-trauma', unidad: this.unidad, body: syncBody },
+                onGuardadoLocal: () => {
+                  this.controlEdicion.marcarLimpio();
+                },
+              },
+            )
+          ) {
+            this.error = null;
+          } else {
+            this.error = 'No se pudo guardar el checklist de bolso trauma.';
+          }
           this.saving = false;
         },
       });
@@ -561,36 +897,57 @@ export class BolsoTraumaRegistroComponent implements OnInit {
       return;
     }
     const obacBorrador = this.cuarteleroId;
-    const { total, ok } = this.totalesTodosLosBolsos();
+    const { total, ok } = this.totalesBolsoActual();
     this.error = null;
     this.savingBorrador = true;
-    this.bolsosApi
-      .guardar(this.unidad, {
-        cuarteleroId: obacBorrador,
-        inspector: this.nombreInspector,
-        grupoGuardia: this.grupoGuardia,
-        firmaOficial: this.firmaResueltaObac() || undefined,
-        firmaInspector: this.firmaResueltaInspector() || undefined,
-        observaciones: this.observaciones,
-        totalItems: total,
-        itemsOk: ok,
-        detalle: {
-          bolsos: this.bolsos,
-          fechaInspeccion: this.fechaInspeccion,
-          bolsoNumero: this.bolsoNumero,
-          borrador: true,
-        },
-      })
-      .subscribe({
+    const syncBody: Record<string, unknown> = {
+      cuarteleroId: obacBorrador,
+      inspector: this.nombreInspector,
+      grupoGuardia: this.grupoGuardia,
+      firmaOficial: this.firmaResueltaObac() || undefined,
+      firmaInspector: this.firmaResueltaInspector() || undefined,
+      observaciones: this.observaciones,
+      totalItems: total,
+      itemsOk: ok,
+      detalle: {
+        bolsos: this.bolsos,
+        fechaInspeccion: this.fechaInspeccion,
+        bolsoNumero: this.bolsoNumero,
+        borrador: true,
+      },
+    };
+    this.bolsosApi.guardar(this.unidad, syncBody).subscribe({
         next: (reg) => {
+          this.borradorLocal.eliminar('bolso-trauma', this.unidad);
           this.savingBorrador = false;
           if (reg?.fecha) this.fechaCierreChecklist = reg.fecha;
+          this.controlEdicion.marcarLimpio();
           this.flash('Borrador guardado.');
           this.toast.exito('Borrador de bolso trauma guardado.');
+          void this.router.navigate(['/bolso-trauma']);
         },
-        error: () => {
-          this.error = 'No se pudo guardar el borrador.';
-          this.toast.error('No se pudo guardar el borrador.');
+        error: (err) => {
+          if (
+            manejarErrorGuardadoConBorradorLocal(
+              this.borradorLocal,
+              this.toast,
+              'bolso-trauma',
+              this.unidad,
+              this.payloadBorradorLocal(),
+              err,
+              {
+                mensajeError: 'No se pudo guardar el borrador.',
+                syncRequest: { kind: 'bolso-trauma', unidad: this.unidad, body: syncBody },
+                onGuardadoLocal: () => {
+                  this.controlEdicion.marcarLimpio();
+                },
+              },
+            )
+          ) {
+            this.error = null;
+          } else {
+            this.error = 'No se pudo guardar el borrador.';
+          }
           this.savingBorrador = false;
         },
       });

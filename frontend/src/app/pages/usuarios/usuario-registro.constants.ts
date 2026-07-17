@@ -12,12 +12,21 @@ export const ETIQUETAS_CARGO_OFICIALIDAD: Record<string, string> = {
   TENIENTE_CUARTO: 'Teniente cuarto',
   AYUDANTE_COMPANIA: 'Ayudante compañía',
   PRO_AYUDANTE: 'Pro Ayudante',
+  SUPERINTENDENTE: 'Superintendente',
   VICE_SUPERINTENDENTE: 'Vicesuperintendente',
   SECRETARIO_GENERAL: 'Secretario general',
   TESORERO_GENERAL: 'Tesorero general',
+  PRIMER_COMANDANTE: 'Primer comandante',
   SEGUNDO_COMANDANTE: 'Segundo comandante',
-  INSPECTOR_COMANDANCIA_1: 'Inspector 1',
-  INSPECTOR_COMANDANCIA_2: 'Inspector 2',
+  INSPECTOR_COMANDANCIA_1: 'Inspector de bienestar y salud',
+  INSPECTOR_COMANDANCIA_2: 'Inspector de capacitaciones',
+  INSPECTOR_MATERIAL_MAYOR: 'Inspector de material mayor',
+  AYUDANTE_COMANDANTE: 'Ayudante de comandante',
+  INSPECTOR_COMUNICACIONES: 'Inspector de comunicaciones',
+  SEGUNDO_AYUDANTE: 'Segundo ayudante',
+  OFICIAL_MAQUINAS: 'Oficial de máquinas',
+  INTENDENTE_CUARTEL: 'Intendente de cuartel',
+  INTENDENTE: 'Intendente',
 };
 
 export const CARGOS_OFICIALIDAD_ORDEN = [
@@ -33,12 +42,21 @@ export const CARGOS_OFICIALIDAD_ORDEN = [
   'TENIENTE_CUARTO',
   'AYUDANTE_COMPANIA',
   'PRO_AYUDANTE',
+  'SUPERINTENDENTE',
   'VICE_SUPERINTENDENTE',
   'SECRETARIO_GENERAL',
   'TESORERO_GENERAL',
+  'PRIMER_COMANDANTE',
   'SEGUNDO_COMANDANTE',
   'INSPECTOR_COMANDANCIA_1',
   'INSPECTOR_COMANDANCIA_2',
+  'INSPECTOR_MATERIAL_MAYOR',
+  'AYUDANTE_COMANDANTE',
+  'INSPECTOR_COMUNICACIONES',
+  'SEGUNDO_AYUDANTE',
+  'OFICIAL_MAQUINAS',
+  'INTENDENTE_CUARTEL',
+  'INTENDENTE',
 ] as const;
 
 export const ETIQUETAS_TIPO_VOLUNTARIO: Record<string, string> = {
@@ -54,14 +72,52 @@ export const ETIQUETAS_TIPO_VOLUNTARIO: Record<string, string> = {
   CONFEDERADO: 'Confederado',
 };
 
+/** Cargos de alta comandancia (oficiales generales en padrón de asistencia). */
+export const CARGOS_OFICIALES_GENERALES = new Set([
+  'SUPERINTENDENTE',
+  'VICE_SUPERINTENDENTE',
+  'SECRETARIO_GENERAL',
+  'TESORERO_GENERAL',
+  'PRIMER_COMANDANTE',
+  'SEGUNDO_COMANDANTE',
+]);
+
+/** Inspectores y oficialidad de comandancia (padrón impreso). */
+export const CARGOS_INSPECTORES_COMANDANCIA = new Set([
+  'INSPECTOR_COMANDANCIA_1',
+  'INSPECTOR_COMANDANCIA_2',
+  'INSPECTOR_MATERIAL_MAYOR',
+  'AYUDANTE_COMANDANTE',
+  'INSPECTOR_COMUNICACIONES',
+  'SEGUNDO_AYUDANTE',
+  'OFICIAL_MAQUINAS',
+  'INTENDENTE_CUARTEL',
+  'INTENDENTE',
+]);
+
+/** Oficialidad de compañía (directorio impreso, columna central). */
+export const CARGOS_OFICIALES_COMPANIA = new Set([
+  'DIRECTOR_COMPANIA',
+  'SECRETARIO_COMPANIA',
+  'TESORERO_COMPANIA',
+  'PRO_SECRETARIO_COMPANIA',
+  'CAPITAN_COMPANIA',
+  'TENIENTE_PRIMERO',
+  'TENIENTE_SEGUNDO',
+  'TENIENTE_TERCERO',
+  'TENIENTE_CUARTO',
+  'AYUDANTE_COMPANIA',
+  'PRO_AYUDANTE',
+]);
+
+/** @deprecated Usar CARGOS_OFICIALES_GENERALES */
+export const CARGOS_ALTA_COMANDANCIA = CARGOS_OFICIALES_GENERALES;
+
 export const TIPOS_VOLUNTARIO_ORDEN = [
   'ASPIRANTE',
   'VOLUNTARIO',
   'HONORARIO',
   'INSIGNE',
-  'ACTIVO',
-  'OFICIAL',
-  'CADETE',
   'CANJE',
   'CUARTELERO',
   'CONFEDERADO',
@@ -70,6 +126,31 @@ export const TIPOS_VOLUNTARIO_ORDEN = [
 export const GRUPOS_SANGUINEOS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-', 'DESCONOCIDO'] as const;
 
 export const ROLES_SISTEMA_FALLBACK = ['CAPITAN', 'TENIENTE', 'VOLUNTARIOS', 'ADMIN'] as const;
+
+/** Nombre para listas/selects (conductor, OBAC): prioriza partes del registro y quita sufijos tipo « — ROL». */
+export function nombreListaSoloPersona(u: {
+  nombre: string;
+  nombres?: string | null;
+  apellidoPaterno?: string | null;
+  apellidoMaterno?: string | null;
+  rol?: string | null;
+}): string {
+  const partes = [u.nombres, u.apellidoPaterno, u.apellidoMaterno]
+    .map((x) => (x ?? '').trim())
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+  if (partes.length > 0) return partes;
+  let n = (u.nombre ?? '').trim();
+  const rol = (u.rol ?? '').trim();
+  if (rol) {
+    const suf = ` — ${rol}`;
+    if (n.endsWith(suf)) n = n.slice(0, -suf.length).trim();
+    const suf2 = ` - ${rol}`;
+    if (n.endsWith(suf2)) n = n.slice(0, -suf2.length).trim();
+  }
+  return n || (u.nombre ?? '').trim();
+}
 
 /** Misma idea que la lista del parte: oficialidad solo si es distinta de VOLUNTARIO; si no, categoría voluntario. */
 export function etiquetaDirectorioVoluntario(
@@ -85,6 +166,19 @@ export function etiquetaDirectorioVoluntario(
   return porTipo || 'Voluntario';
 }
 
+/** Etiqueta unificada para cuadro de honor: cargo si tiene oficialidad, si no el tipo de voluntario. */
+export function etiquetaCuadroHonor(
+  cargoOficialidad: string | null | undefined,
+  tipoVoluntario: string | null | undefined,
+): string {
+  const cargo = (cargoOficialidad ?? '').trim().toUpperCase();
+  if (cargo && cargo !== 'VOLUNTARIO') {
+    return ETIQUETAS_CARGO_OFICIALIDAD[cargo] ?? cargo.replace(/_/g, ' ').toLowerCase();
+  }
+  const tipo = (tipoVoluntario ?? '').trim().toUpperCase();
+  return ETIQUETAS_TIPO_VOLUNTARIO[tipo] ?? 'Voluntario';
+}
+
 /** Solo cargo institucional (oficialidad), alineado con los datos que alimentan asistencia en partes. */
 export function etiquetaOficialidadCargo(
   cargoOficialidad: string | null | undefined,
@@ -95,6 +189,33 @@ export function etiquetaOficialidadCargo(
   const c = (cargoOficialidad ?? '').trim();
   if (!c || c === 'VOLUNTARIO') return 'Sin cargo de oficialidad';
   return ETIQUETAS_CARGO_OFICIALIDAD[c] ?? c.replace(/_/g, ' ');
+}
+
+/** Etiqueta del padrón impreso: clave de nómina + nombre en mayúsculas. */
+export function etiquetaPadronAsistenciaParte(u: {
+  claveNomina?: string | null;
+  nombre: string;
+  nombres?: string | null;
+  apellidoPaterno?: string | null;
+  apellidoMaterno?: string | null;
+  rol?: string | null;
+}): string {
+  const clave = (u.claveNomina ?? '').trim();
+  const nombre = nombreListaSoloPersona(u).toUpperCase();
+  return clave ? `${clave} ${nombre}` : nombre;
+}
+
+export function ordenPorClaveNomina(
+  a: { claveNomina?: string | null; nombre: string },
+  b: { claveNomina?: string | null; nombre: string },
+): number {
+  const num = (u: { claveNomina?: string | null }) => {
+    const raw = (u.claveNomina ?? '').trim().replace(/[^\d.]/g, '');
+    const n = parseFloat(raw);
+    return Number.isFinite(n) ? n : Number.MAX_SAFE_INTEGER;
+  };
+  const diff = num(a) - num(b);
+  return diff !== 0 ? diff : a.nombre.localeCompare(b.nombre, 'es');
 }
 
 export const REGIONES_COMUNAS_CHILE: ReadonlyArray<{ region: string; comunas: readonly string[] }> = [

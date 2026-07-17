@@ -16,6 +16,12 @@
     <p class="sid-feedback rounded-2xl border border-red-900/50 bg-red-950/25 px-4 py-3 text-sm text-red-300">{{ error }}</p>
   }
 
+  <app-sid-edicion-pendiente-banner [visible]="checklistTieneCambios()" />
+  <app-sid-plantilla-edicion-banner
+    [visible]="editandoPlantilla"
+    mensaje="Estás editando la plantilla del checklist de unidad. Ajusta materiales y cantidades requeridas; las cantidades actuales se cargan en cada inspección."
+  />
+
   <a
     routerLink="/checklist"
     class="mb-1 inline-flex w-fit items-center gap-2 rounded-xl border border-slate-800 bg-[#121212] px-4 py-2.5 text-sm text-slate-300 shadow-sm ring-1 ring-inset ring-white/5 transition-all hover:border-slate-600 hover:text-white sm:mb-2"
@@ -77,7 +83,7 @@
                 : 'cursor-not-allowed border border-red-900/60 bg-red-950/40 text-red-200/40'
             "
           >
-            <lucide-icon name="download" class="h-4 w-4" [size]="16" color="currentColor"></lucide-icon>
+            <lucide-icon name="file-down" class="h-4 w-4" [size]="16" color="currentColor"></lucide-icon>
             Generar PDF
           </button>
           @if (!checklistCompletoParaPdf()) {
@@ -104,7 +110,7 @@
             : 'cursor-not-allowed border border-red-900/60 bg-red-950/40 text-red-200/40'
         "
       >
-        <lucide-icon name="download" class="h-4 w-4" [size]="16" color="currentColor"></lucide-icon>
+        <lucide-icon name="file-down" class="h-4 w-4" [size]="16" color="currentColor"></lucide-icon>
         Generar PDF
       </button>
       @if (!checklistCompletoParaPdf()) {
@@ -161,10 +167,16 @@
             <input
               [(ngModel)]="nombreInspector"
               name="nombreInspector"
+              list="inspectores-checklist-unidad"
               placeholder="Ej: Juan Pérez · clave 1234"
               autocomplete="name"
               class="sid-input w-full rounded-lg border border-gray-700 bg-[#0a0a0a] px-3 py-2.5 text-sm text-white placeholder:text-gray-600"
             />
+            <datalist id="inspectores-checklist-unidad">
+              @for (v of usuarios; track v.id) {
+                <option [value]="nombreListaSoloPersona(v)"></option>
+              }
+            </datalist>
           </div>
           <div>
             <label class="mb-2 block text-sm font-medium text-gray-300"
@@ -234,6 +246,9 @@
         <div>
           <h2 class="text-lg font-bold text-white md:text-xl">Inventario operativo</h2>
           <p class="text-sm text-slate-500">Modo compacto con estado automático y acciones rápidas por fila</p>
+          <p class="mt-1 text-xs" [class.text-emerald-400/90]="fuenteInventario === 'material_por_carro'" [class.text-amber-400/90]="fuenteInventario !== 'material_por_carro'">
+            {{ etiquetaFuenteInventario() }}
+          </p>
         </div>
         <div class="flex flex-col gap-3 md:w-auto md:flex-row md:flex-wrap md:items-center">
           <input
@@ -282,7 +297,7 @@
                 <span class="text-[10px] font-bold leading-none">✓</span>
               }
             </span>
-            Solo pendientes (oculta OK)
+            Solo pendientes (oculta óptimo)
           </label>
         </div>
       </div>
@@ -340,8 +355,8 @@
             <div class="rounded-xl border border-gray-800 bg-[#0a0a0a] p-3">
               <div class="mb-2 flex items-center justify-between gap-2">
                 <label class="block text-xs font-medium text-gray-500">Nombre material</label>
-                <span class="inline-flex items-center justify-center rounded-lg border px-3 py-1 text-sm font-bold" [ngClass]="claseBadgeEstadoMaterial(material)">
-                  {{ estadoMaterial(material) === 'CRITICO' ? 'Crítico' : estadoMaterial(material) === 'BAJO' ? 'Bajo' : 'OK' }}
+                <span class="inline-flex items-center justify-center rounded-lg border px-3 py-1 text-sm font-bold uppercase tracking-wide" [ngClass]="claseBadgeEstadoMaterial(material)">
+                  {{ etiquetaEstadoMaterial(material) }}
                 </span>
               </div>
               <input
@@ -357,7 +372,10 @@
                   <label class="mb-1 block text-xs text-gray-500">Requerido</label>
                   <input
                     type="number"
-                    [(ngModel)]="material.cantidadRequerida"
+                    min="0"
+                    [max]="50"
+                    [ngModel]="material.cantidadRequerida"
+                    (ngModelChange)="onCantidadRequeridaChange(material, $event)"
                     [disabled]="!editandoPlantilla"
                     class="w-full rounded-lg border border-gray-700 bg-[#121212] px-2 py-2 text-center text-sm text-white disabled:cursor-not-allowed disabled:opacity-50"
                   />
@@ -366,7 +384,10 @@
                   <label class="mb-1 block text-xs text-gray-500">Actual</label>
                   <input
                     type="number"
-                    [(ngModel)]="material.cantidadActual"
+                    min="0"
+                    [max]="50"
+                    [ngModel]="material.cantidadActual"
+                    (ngModelChange)="onCantidadActualChange(material, $event)"
                     class="w-full rounded-lg border border-gray-700 bg-[#121212] px-2 py-2 text-center text-sm text-white"
                   />
                 </div>
@@ -417,7 +438,10 @@
                     <div class="flex justify-center">
                       <input
                         type="number"
-                        [(ngModel)]="material.cantidadRequerida"
+                        min="0"
+                        [max]="50"
+                        [ngModel]="material.cantidadRequerida"
+                        (ngModelChange)="onCantidadRequeridaChange(material, $event)"
                         [disabled]="!editandoPlantilla"
                         class="w-16 rounded-xl border border-gray-800 bg-[#0a0a0a] px-2 py-2 text-center text-sm text-white disabled:cursor-not-allowed disabled:opacity-50"
                       />
@@ -427,14 +451,17 @@
                     <div class="flex justify-center">
                       <input
                         type="number"
-                        [(ngModel)]="material.cantidadActual"
+                        min="0"
+                        [max]="50"
+                        [ngModel]="material.cantidadActual"
+                        (ngModelChange)="onCantidadActualChange(material, $event)"
                         class="w-16 rounded-xl border border-gray-800 bg-[#0a0a0a] px-2 py-2 text-center text-sm text-white"
                       />
                     </div>
                   </td>
                   <td class="px-3 py-3 align-middle text-center">
-                    <span class="inline-flex min-w-[110px] items-center justify-center rounded-lg border px-3 py-2 text-sm font-bold" [ngClass]="claseBadgeEstadoMaterial(material)">
-                      {{ estadoMaterial(material) === 'CRITICO' ? 'Crítico' : estadoMaterial(material) === 'BAJO' ? 'Bajo' : 'OK' }}
+                    <span class="inline-flex min-w-[110px] items-center justify-center rounded-lg border px-3 py-2 text-sm font-bold uppercase tracking-wide" [ngClass]="claseBadgeEstadoMaterial(material)">
+                      {{ etiquetaEstadoMaterial(material) }}
                     </span>
                   </td>
                   <td class="px-4 py-3 pr-5 align-middle text-right">
@@ -491,23 +518,13 @@
             Inspector <span class="text-red-400">*</span>
           </h3>
           <p class="mb-3 text-xs leading-relaxed text-slate-500 sm:text-sm">Ejecuta la inspección en campo.</p>
-          <div class="overflow-hidden rounded-xl border border-slate-700 bg-[#0a0a0a]">
-            <canvas
-              #firmaCanvasInspector
-              width="560"
-              height="180"
-              class="mx-auto block h-[180px] w-full max-w-full touch-none cursor-crosshair"
-            ></canvas>
-          </div>
-          <div class="mt-3 flex justify-start">
-            <button
-              type="button"
-              (click)="limpiarFirmaInspector()"
-              class="rounded-xl border border-amber-500/55 bg-[#0a0a0a] px-4 py-2 text-sm font-medium text-amber-300 transition-colors hover:bg-slate-900"
-            >
-              Limpiar firma inspector
-            </button>
-          </div>
+          <app-signature-pad
+            [dark]="true"
+            [canvasWidth]="560"
+            [canvasHeight]="180"
+            [value]="firmaInspectorValor"
+            (valueChange)="onFirmaInspectorChange($event)"
+          />
         </div>
         <div>
           <h3 class="mb-1 text-base font-semibold text-white">
@@ -516,23 +533,13 @@
           <p class="mb-3 text-xs leading-relaxed text-slate-500 sm:text-sm">
             Firma oficial de la guardia respecto al checklist cerrado.
           </p>
-          <div class="overflow-hidden rounded-xl border border-slate-700 bg-[#0a0a0a]">
-            <canvas
-              #firmaCanvas
-              width="560"
-              height="180"
-              class="mx-auto block h-[180px] w-full max-w-full touch-none cursor-crosshair"
-            ></canvas>
-          </div>
-          <div class="mt-3 flex justify-start">
-            <button
-              type="button"
-              (click)="limpiarFirma()"
-              class="rounded-xl border border-slate-600 bg-[#0a0a0a] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-slate-900"
-            >
-              Limpiar firma OBAC
-            </button>
-          </div>
+          <app-signature-pad
+            [dark]="true"
+            [canvasWidth]="560"
+            [canvasHeight]="180"
+            [value]="firmaObacValor"
+            (valueChange)="onFirmaObacChange($event)"
+          />
         </div>
       </div>
     </div>
@@ -542,6 +549,23 @@
       <div class="mb-3 inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold" [ngClass]="claseEstadoFinalCarro()">
         Estado final del carro al guardar: {{ estadoFinalCarroTexto() }}
       </div>
+      @if (puedeEditarEstadoChecklist) {
+        <label class="mb-4 block max-w-sm text-sm text-slate-300">
+          Estado del checklist
+          <select
+            class="mt-1.5 w-full min-h-[40px] rounded-lg border border-slate-700 bg-[#0a0a0a] px-3 py-2 text-white"
+            [ngModel]="estadoChecklistUi"
+            (ngModelChange)="cambiarEstadoChecklistSeleccionado($event)"
+          >
+            <option value="COMPLETADO">Completado</option>
+            <option value="CON_OBSERVACION">Con observación</option>
+            <option value="PENDIENTE">Pendiente</option>
+          </select>
+          <span class="mt-1 block text-xs text-slate-500">
+            Sugerido según ítems: {{ etiquetaEstadoChecklist(estadoChecklistSugerido()) }}
+          </span>
+        </label>
+      }
       <div class="grid gap-3 text-sm text-slate-300 md:grid-cols-2">
         <div class="rounded-xl border border-slate-700 bg-[#0a0a0a] p-3">
           <p class="mb-2 font-semibold text-slate-100">Checklist de validación</p>
@@ -549,7 +573,7 @@
             <li>Inspector: <strong>{{ nombreInspector.trim() ? 'OK' : 'Pendiente' }}</strong></li>
             <li>Guardia: <strong>{{ grupoGuardia.trim() ? 'OK' : 'Pendiente' }}</strong></li>
             <li>Firma inspector: <strong>{{ firmaResueltaInspector() ? 'OK' : 'Pendiente' }}</strong></li>
-            <li>Firma OBAC: <strong>{{ firmaResueltaObac() ? 'OK' : 'Pendiente' }}</strong></li>
+            <li>Firma OBAC: <strong>{{ firmaResueltaObac() ? (firmaObacDibujada() ? 'OK' : 'OK (perfil)') : 'Pendiente' }}</strong></li>
             <li>Fecha cierre: <strong>{{ fechaCierreChecklist ? 'OK' : 'Pendiente' }}</strong></li>
           </ul>
         </div>

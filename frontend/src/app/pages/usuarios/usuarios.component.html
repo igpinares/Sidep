@@ -3,7 +3,7 @@
     <lucide-icon name="arrow-left" class="h-4 w-4" [size]="16" color="currentColor" aria-hidden="true"></lucide-icon>
     Volver al inicio
   </a>
-  <section sidScrollReveal class="sid-hero-panel sid-hero-panel--institutional">
+  <section class="sid-hero-panel sid-hero-panel--institutional">
     <div class="sid-hero-panel__row sid-hero-panel__row--split">
       <div>
         <p class="sid-page-hero-badge mb-2 inline-flex items-center gap-2 rounded-full border border-blue-500/30 bg-blue-500/10 px-3 py-1 text-xs text-blue-200">
@@ -23,7 +23,7 @@
     </div>
   </section>
 
-  <div sidScrollReveal class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+  <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
     <div class="sid-card-hover rounded-xl border border-slate-700/50 bg-gradient-to-br from-slate-800/40 to-transparent p-4 ring-1 ring-inset ring-white/5">
       <div class="mb-2 flex items-center justify-between">
         <lucide-icon name="users" class="h-6 w-6 text-blue-400" [size]="24" color="currentColor" />
@@ -58,19 +58,90 @@
     </div>
   </div>
 
-  <div sidScrollReveal class="rounded-2xl border border-[var(--sid-border)] bg-[var(--sid-surface-card)] p-4 sm:p-5 shadow-lg shadow-black/20">
-    <div class="relative">
-      <span class="pointer-events-none absolute inset-y-0 left-0 flex w-12 items-center justify-center text-slate-400 md:w-14">
-        <lucide-icon name="search" class="h-5 w-5 shrink-0" [size]="20" color="currentColor" aria-hidden="true" />
-      </span>
-      <input
-        type="search"
-        [ngModel]="busqueda"
-        (ngModelChange)="setBusqueda($event)"
-        placeholder="Buscar por nombre, RUT, email, compañía u oficialidad…"
-        autocomplete="off"
-        class="sid-input w-full rounded-xl border-slate-700 bg-[#0a0a0a] py-3 pl-12 pr-4 text-sm text-white placeholder:text-slate-500 focus:border-red-500/60 focus:ring-2 focus:ring-red-600/20 md:pl-14 md:text-[0.9375rem]"
-      />
+  <div class="rounded-2xl border border-[var(--sid-border)] bg-[var(--sid-surface-card)] p-4 sm:p-5 shadow-lg shadow-black/20 space-y-4">
+    <!-- Search and Export buttons -->
+    <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+      <div class="relative flex-1">
+        <span class="pointer-events-none absolute inset-y-0 left-0 flex w-12 items-center justify-center text-slate-400 md:w-14">
+          <lucide-icon name="search" class="h-5 w-5 shrink-0" [size]="20" color="currentColor" aria-hidden="true" />
+        </span>
+        <input
+          type="search"
+          [ngModel]="busqueda"
+          (ngModelChange)="setBusqueda($event)"
+          placeholder="Buscar por nombre, RUT, email, compañía u oficialidad…"
+          autocomplete="off"
+          class="sid-input w-full rounded-xl border-slate-700 bg-[#0a0a0a] py-3 pl-12 pr-4 text-sm text-white placeholder:text-slate-500 focus:border-red-500/60 focus:ring-2 focus:ring-red-600/20 md:pl-14 md:text-[0.9375rem]"
+        />
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          class="inline-flex items-center gap-2 rounded-xl border border-slate-750 bg-[#0c0c0c] px-3.5 py-2 text-xs font-semibold text-slate-200 transition-colors hover:bg-slate-800"
+          (click)="exportarExcel()"
+          title="Exportar Excel"
+        >
+          <lucide-icon name="file-spreadsheet" class="h-4 w-4 text-emerald-400" [size]="16" color="currentColor" />
+          Excel
+        </button>
+        <button
+          type="button"
+          class="inline-flex items-center gap-2 rounded-xl border border-slate-750 bg-[#0c0c0c] px-3.5 py-2 text-xs font-semibold text-slate-200 transition-colors hover:bg-slate-800"
+          (click)="exportarPdf()"
+          title="Exportar PDF"
+        >
+          <lucide-icon name="file-text" class="h-4 w-4 text-red-400" [size]="16" color="currentColor" />
+          PDF
+        </button>
+      </div>
+    </div>
+
+    <!-- Filters dropdowns -->
+    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-4 pt-1">
+      <div>
+        <select
+          [(ngModel)]="filtroEstado"
+          (ngModelChange)="filtrar()"
+          class="sid-input w-full rounded-xl border-slate-700 bg-[#0a0a0a] text-xs text-white"
+        >
+          <option value="">Todos los estados</option>
+          <option value="VIGENTE">Vigente</option>
+          <option value="INACTIVO">Inactivo</option>
+        </select>
+      </div>
+      <div>
+        <select
+          [(ngModel)]="filtroTipo"
+          (ngModelChange)="filtrar()"
+          class="sid-input w-full rounded-xl border-slate-700 bg-[#0a0a0a] text-xs text-white"
+        >
+          <option value="">Todos los tipos</option>
+          @for (tipo of tiposVoluntario; track tipo) {
+            <option [value]="tipo">{{ etiquetaTipoVoluntario(tipo) }}</option>
+          }
+        </select>
+      </div>
+      <div>
+        <select
+          [(ngModel)]="filtroCargo"
+          (ngModelChange)="filtrar()"
+          class="sid-input w-full rounded-xl border-slate-700 bg-[#0a0a0a] text-xs text-white"
+        >
+          <option value="">Todos los cargos</option>
+          @for (cargo of cargosOrden; track cargo) {
+            <option [value]="cargo">{{ etiquetaCargo(cargo) }}</option>
+          }
+        </select>
+      </div>
+      <div>
+        <button
+          type="button"
+          class="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-transparent px-3 py-2 text-xs font-medium text-slate-400 transition-colors hover:bg-slate-800 hover:text-white"
+          (click)="limpiarFiltros()"
+        >
+          Limpiar filtros
+        </button>
+      </div>
     </div>
   </div>
 
@@ -106,6 +177,7 @@
           <lucide-icon name="x" class="h-5 w-5" [size]="20" color="currentColor" />
         </button>
       <div class="mb-6 border-b border-gray-800/80 pb-4 pr-10">
+        <app-sid-edicion-pendiente-banner [visible]="formularioTieneCambios()" />
         <h2 id="titulo-form-usuario" class="text-xl font-bold text-white sm:text-2xl">
           {{ editandoId ? 'Editar usuario' : 'Nuevo usuario' }}
         </h2>
@@ -117,34 +189,52 @@
         <div>
           <label class="mb-2 block text-sm font-medium text-slate-300">
             Nombres
-            @if (!editandoId) {
+            @if (!editandoId || esAdmin) {
               <span class="text-red-400">*</span>
             }
           </label>
-          <input [(ngModel)]="form.nombres" type="text" class="sid-input w-full" [disabled]="!!editandoId" />
+          <input
+            [(ngModel)]="form.nombres"
+            (ngModelChange)="syncClaveNominaDesdePadron()"
+            type="text"
+            class="sid-input w-full"
+            [disabled]="!!editandoId && !esAdmin"
+          />
         </div>
         <div>
           <label class="mb-2 block text-sm font-medium text-slate-300">
             Apellido paterno
-            @if (!editandoId) {
+            @if (!editandoId || esAdmin) {
               <span class="text-red-400">*</span>
             }
           </label>
-          <input [(ngModel)]="form.apellidoPaterno" type="text" class="sid-input w-full" [disabled]="!!editandoId" />
+          <input
+            [(ngModel)]="form.apellidoPaterno"
+            (ngModelChange)="syncClaveNominaDesdePadron()"
+            type="text"
+            class="sid-input w-full"
+            [disabled]="!!editandoId && !esAdmin"
+          />
         </div>
         <div>
           <label class="mb-2 block text-sm font-medium text-slate-300">
             Apellido materno
-            @if (!editandoId) {
+            @if (!editandoId || esAdmin) {
               <span class="text-red-400">*</span>
             }
           </label>
-          <input [(ngModel)]="form.apellidoMaterno" type="text" class="sid-input w-full" [disabled]="!!editandoId" />
+          <input
+            [(ngModel)]="form.apellidoMaterno"
+            (ngModelChange)="syncClaveNominaDesdePadron()"
+            type="text"
+            class="sid-input w-full"
+            [disabled]="!!editandoId && !esAdmin"
+          />
         </div>
         <div>
           <label class="mb-2 block text-sm font-medium text-slate-300">
             RUT
-            @if (!editandoId) {
+            @if (!editandoId || esAdmin) {
               <span class="text-red-400">*</span>
             }
           </label>
@@ -155,17 +245,17 @@
             inputmode="text"
             placeholder="12.345.678-9"
             class="sid-input w-full"
-            [disabled]="!!editandoId"
+            [disabled]="!!editandoId && !esAdmin"
           />
         </div>
         <div>
           <label class="mb-2 block text-sm font-medium text-slate-300">
             Nacionalidad
-            @if (!editandoId) {
+            @if (!editandoId || esAdmin) {
               <span class="text-red-400">*</span>
             }
           </label>
-          <input [(ngModel)]="form.nacionalidad" type="text" class="sid-input w-full" [disabled]="!!editandoId" />
+          <input [(ngModel)]="form.nacionalidad" type="text" class="sid-input w-full" [disabled]="!!editandoId && !esAdmin" />
         </div>
         <div>
           <label class="mb-2 block text-sm font-medium text-slate-300">Grupo sanguíneo (opcional)</label>
@@ -247,7 +337,7 @@
               <span class="text-red-400">*</span>
             }
           </label>
-          <input [(ngModel)]="form.fechaNacimiento" type="date" class="sid-input dark-date-input w-full" />
+          <app-sid-date-input preset="sid" [(ngModel)]="form.fechaNacimiento" />
         </div>
         <div>
           <label class="mb-2 block text-sm font-medium text-slate-300">
@@ -256,7 +346,7 @@
               <span class="text-red-400">*</span>
             }
           </label>
-          <input [(ngModel)]="form.fechaIngreso" type="date" class="sid-input dark-date-input w-full" />
+          <app-sid-date-input preset="sid" [(ngModel)]="form.fechaIngreso" />
         </div>
         <div>
           <label class="mb-2 block text-sm font-medium text-slate-300">Email <span class="text-red-400">*</span></label>
@@ -307,7 +397,11 @@
         </div>
         <div class="md:col-span-2">
           <label class="mb-2 block text-sm font-medium text-slate-300">Oficialidad (cargo) <span class="text-red-400">*</span></label>
-          <select [(ngModel)]="form.cargoOficialidad" class="sid-input w-full">
+          <select
+            [(ngModel)]="form.cargoOficialidad"
+            (ngModelChange)="syncClaveNominaDesdePadron()"
+            class="sid-input w-full"
+          >
             @for (c of cargosOrden; track c) {
               <option [ngValue]="c">{{ etiquetasCargo[c] || c }}</option>
             }
@@ -320,7 +414,7 @@
             [disabled]="!!editandoId && !puedeEditarRol"
             class="sid-input w-full disabled:cursor-not-allowed disabled:opacity-50"
           >
-            @for (rol of roles; track rol.id) {
+            @for (rol of rolesParaFormulario; track rol.id) {
               <option [ngValue]="rol.nombre">{{ rol.nombre }}</option>
             }
           </select>
@@ -331,6 +425,32 @@
             <p class="mt-1 text-xs text-slate-500">Solo administración o mando puede cambiar el rol.</p>
           }
         </div>
+        @if (esAdmin) {
+          <div class="md:col-span-2 lg:col-span-3">
+            <label class="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-700/80 bg-[#0a0a0a]/60 px-4 py-3">
+              <input type="checkbox" [(ngModel)]="form.autorizadoConducir" name="autorizadoConducir" class="sid-checkbox-native mt-1" />
+              <span>
+                <span class="block text-sm font-medium text-slate-200">Conductor</span>
+                <span class="mt-0.5 block text-xs text-slate-500">
+                  Aparece como opción de conductor al crear partes y en mantención de carros.
+                </span>
+              </span>
+            </label>
+          </div>
+          <div class="md:col-span-2 lg:col-span-3">
+            <label class="mb-2 block text-sm font-medium text-slate-300">Clave de nómina</label>
+            <input
+              [(ngModel)]="form.claveNomina"
+              name="claveNomina"
+              class="sid-input w-full font-mono text-sm"
+              placeholder="Ej. 133 o 106-A"
+              autocomplete="off"
+            />
+            <p class="mt-1 text-xs text-slate-500">
+              Opcional. Coincide con el padrón para elegir OBAC por número y búsqueda en el directorio.
+            </p>
+          </div>
+        }
       </div>
 
       <h3 class="mb-3 text-xs font-bold uppercase tracking-wider text-red-400/95">Firma para documentos (PNG/JPEG)</h3>
@@ -405,7 +525,13 @@
       </div>
     </div>
   } @else {
-    <div class="grid grid-cols-1 gap-4 sm:gap-5 md:grid-cols-2 lg:grid-cols-3">
+    <div class="relative">
+      @if (cargandoLista) {
+        <div class="absolute inset-0 z-10 flex items-center justify-center rounded-2xl bg-[#0a0a0a]/55 backdrop-blur-[1px]">
+          <lucide-icon name="loader-2" class="h-8 w-8 animate-spin text-red-500" [size]="32" color="currentColor" />
+        </div>
+      }
+    <div class="grid grid-cols-1 gap-4 sm:gap-5 md:grid-cols-2 lg:grid-cols-3" [class.opacity-60]="cargandoLista">
       @for (usuario of usuariosPagina; track usuario.id) {
         <div
           class="sid-list-item-enter group relative overflow-hidden rounded-2xl border border-gray-800/90 bg-[#121212] p-5 pt-12 transition-all duration-200 hover:border-red-900/45 hover:shadow-xl hover:shadow-red-950/25 sm:pt-8"
@@ -413,12 +539,12 @@
           <span
             class="absolute right-4 top-4 shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold"
             [class]="
-              usuario.estadoVoluntario === 'VIGENTE' || usuario.activo
+              usuario.estadoVoluntario?.toUpperCase() === 'VIGENTE' || usuario.activo
                 ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/35'
                 : 'bg-slate-600/20 text-slate-400 ring-1 ring-slate-600/40'
             "
           >
-            {{ usuario.estadoVoluntario === 'INACTIVO' ? 'Inactivo' : 'Vigente' }}
+            {{ usuario.estadoVoluntario?.toUpperCase() === 'INACTIVO' ? 'Inactivo' : 'Vigente' }}
           </span>
           <div class="mb-5 flex flex-col gap-5 sm:flex-row sm:items-start">
             @if (fotoListaVisible(usuario)) {
@@ -440,7 +566,21 @@
             <div class="min-w-0 flex-1 text-center sm:pt-1 sm:text-left">
               <h3 class="break-words text-lg font-bold leading-snug text-white">{{ usuario.nombre }}</h3>
               <p class="mt-2 text-sm text-slate-500">{{ usuario.rut }}</p>
+              @if (usuario.claveNomina?.trim()) {
+                <p class="mt-1 font-mono text-xs text-slate-400">Clave {{ usuario.claveNomina }}</p>
+              }
               <p class="mt-1.5 text-sm font-medium text-slate-300">{{ etiquetaTipoVoluntario(usuario.tipoVoluntario) }}</p>
+              @if (usuario.autorizadoConducir) {
+                <p class="mt-2">
+                  <span
+                    class="inline-flex items-center gap-1.5 rounded-full bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold leading-snug text-sky-200 ring-1 ring-sky-500/40"
+                    title="Marcado para conducir unidades en partes y mantención"
+                  >
+                    <lucide-icon name="truck" class="h-3.5 w-3.5 shrink-0" [size]="14" color="currentColor" aria-hidden="true" />
+                    Conductor
+                  </span>
+                </p>
+              }
             </div>
           </div>
 
@@ -529,6 +669,7 @@
         </div>
       </div>
     }
+    </div>
   }
 
   @if (!loading && totalLista === 0) {

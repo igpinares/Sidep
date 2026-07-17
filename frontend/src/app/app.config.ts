@@ -1,8 +1,8 @@
 import { ApplicationConfig, LOCALE_ID, provideZoneChangeDetection } from '@angular/core';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import {
-  PreloadAllModules,
   provideRouter,
+  RouteReuseStrategy,
   withInMemoryScrolling,
   withPreloading,
 } from '@angular/router';
@@ -10,24 +10,29 @@ import {
 import { routes } from './app.routes';
 import { authInterceptor } from './interceptors/auth.interceptor';
 import { shortLivedGetCacheInterceptor } from './interceptors/short-lived-get-cache.interceptor';
+import { refreshTokenInterceptor } from './interceptors/refresh-token.interceptor';
+import { SidepPreloadStrategy } from './routing/sidep-preload.strategy';
+import { SidepRouteReuseStrategy } from './routing/sidep-route-reuse.strategy';
 
 /**
- * Configuración global: locale, HTTP, router con precarga de rutas lazy.
- * PreloadAllModules descarga en segundo plano el resto de chunks tras el arranque.
- * Caché en memoria (TTL corto) en GET de métricas de partes y resumen dashboard.
+ * Configuración global: locale, HTTP, router con precarga de chunks y reutilización de pantallas.
  */
 export const appConfig: ApplicationConfig = {
   providers: [
     { provide: LOCALE_ID, useValue: 'es-CL' },
     provideZoneChangeDetection({ eventCoalescing: true }),
-    provideHttpClient(withInterceptors([authInterceptor, shortLivedGetCacheInterceptor])),
+    provideHttpClient(
+      withInterceptors([authInterceptor, refreshTokenInterceptor, shortLivedGetCacheInterceptor]),
+    ),
+    { provide: RouteReuseStrategy, useClass: SidepRouteReuseStrategy },
+    SidepPreloadStrategy,
     provideRouter(
       routes,
       withInMemoryScrolling({
-        scrollPositionRestoration: 'top',
+        scrollPositionRestoration: 'disabled',
         anchorScrolling: 'enabled',
       }),
-      withPreloading(PreloadAllModules),
+      withPreloading(SidepPreloadStrategy),
     ),
   ],
 };

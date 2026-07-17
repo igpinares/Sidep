@@ -1,19 +1,19 @@
 import { CommonModule, formatDate } from '@angular/common';
-import { Component, OnDestroy, OnInit, inject } from '@angular/core';
+import { ChangeDetectionStrategy, ChangeDetectorRef, Component, OnDestroy, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { catchError, finalize, forkJoin, of } from 'rxjs';
-import type { CarroDto } from '../../models/carro.dto';
 import type { DashboardResumenDto } from '../../models/dashboard.dto';
 
 type UnidadDashboard = DashboardResumenDto['unidadesSemaforo'][number];
-import { CarrosService } from '../../services/carros.service';
+type CarroFiltro = { id: string; nomenclatura: string; nombre?: string };
 import { DashboardService } from '../../services/dashboard.service';
 import { ReportesService } from '../../services/reportes.service';
 import { SidepIconsModule } from '../../shared/sidep-icons.module';
 import { SidScrollRevealDirective } from '../../shared/sid-scroll-reveal.directive';
-import { CLAVES_EMERGENCIA } from '../partes/partes.constants';
+import { CatalogoTiposEmergenciaService } from '../../services/catalogo-tipos-emergencia.service';
 import type { CuadroHonorDto } from '../../models/reportes.dto';
+import { etiquetaCuadroHonor } from '../usuarios/usuario-registro.constants';
 
 type StatCard = {
   label: string;
@@ -29,26 +29,33 @@ type StatCard = {
   standalone: true,
   imports: [CommonModule, FormsModule, RouterLink, SidepIconsModule, SidScrollRevealDirective],
   templateUrl: './dashboard.component.html',
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class DashboardComponent implements OnInit, OnDestroy {
   private readonly dashboardApi = inject(DashboardService);
-  private readonly carrosApi = inject(CarrosService);
   private readonly reportesApi = inject(ReportesService);
-
-  readonly clavesTipo = CLAVES_EMERGENCIA;
+  private readonly cdr = inject(ChangeDetectorRef);
+  private readonly router = inject(Router);
+  readonly catalogoEmergencias = inject(CatalogoTiposEmergenciaService);
 
   loading = true;
   error: string | null = null;
   datos: DashboardResumenDto | null = null;
 
-  carros: CarroDto[] = [];
+  carrosFiltro: CarroFiltro[] = [];
   anio = new Date().getFullYear();
   claveFiltro = 'todos';
   /** `todas` o id numérico del carro (coincide con ngValue del &lt;select&gt;). */
-  unidadFiltro: 'todas' | number = 'todas';
+  unidadFiltro: 'todas' | string = 'todas';
 
   readonly aniosDisponibles: number[] = [];
   private refreshInterval: ReturnType<typeof setInterval> | null = null;
+  private readonly onVisibilityChange = (): void => {
+    if (document.visibilityState === 'visible' && this.estaVisibleEnRouter()) {
+      this.cargar(true);
+    }
+  };
+  private static readonly REFRESH_MS = 180_000;
 
   stats: StatCard[] = [
     {
@@ -87,29 +94,41 @@ export class DashboardComponent implements OnInit, OnDestroy {
 
   mesesChart: { mes: string; cantidadActual: number; cantidadPrev: number }[] = [];
   maxMes = 1;
-  /** Tooltip flotante en barras del gráfico mensual. */
+  tiposEmergenciaTopList: Array<{ claveEmergencia: string; cantidad: number }> = [];
+  maxPorTipoVal = 1;
+  maxHeatVal = 1;
+  /** Tooltip en barras del gráfico mensual. */
   chartBarHover: { im: number; serie: 'a' | 'p' } | null = null;
+  private static readonly HEATMAP_SEMANAS = 4;
   cuadroHonor: CuadroHonorDto | null = null;
   mostrarCuadroHonor = true;
+  private cuadroHonorCargado = false;
+  private cuadroHonorAnio: number | null = null;
 
   ngOnInit(): void {
     const y = new Date().getFullYear();
-    for (let a = y - 2; a <= y; a++) {
+    for (let a = y - 5; a <= y + 1; a++) {
       this.aniosDisponibles.push(a);
     }
-    this.carrosApi.listar().subscribe({
-      next: (c) => {
-        this.carros = c;
-      },
-      error: () => {
-        this.carros = [];
-      },
-    });
     this.cargar();
-    this.refreshInterval = window.setInterval(() => this.cargar(), 30_000);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
+    this.refreshInterval = window.setInterval(
+      () => {
+        if (document.visibilityState === 'visible' && this.estaVisibleEnRouter()) {
+          this.cargar(true);
+        }
+      },
+      DashboardComponent.REFRESH_MS,
+    );
+  }
+
+  private estaVisibleEnRouter(): boolean {
+    const url = (this.router.url.split('?')[0] || '/').replace(/\/$/, '') || '/';
+    return url === '/' || url === '';
   }
 
   ngOnDestroy(): void {
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
     if (this.refreshInterval != null) {
       clearInterval(this.refreshInterval);
     }
@@ -119,36 +138,68 @@ export class DashboardComponent implements OnInit, OnDestroy {
     this.cargar();
   }
 
-  private cargar(): void {
+  private cargar(silencioso = false): void {
     this.error = null;
-    this.loading = !this.datos;
+    if (!silencioso) {
+      this.loading = !this.datos;
+    }
     forkJoin({
       actual: this.dashboardApi.resumen(this.anio, this.claveFiltro, this.unidadFiltro),
       previo: this.dashboardApi
         .resumen(this.anio - 1, this.claveFiltro, this.unidadFiltro)
         .pipe(catchError(() => of(null))),
-      honor: this.reportesApi.cuadroHonor(this.anio).pipe(catchError(() => of(null))),
     })
       .pipe(
         finalize(() => {
           this.loading = false;
+          this.cdr.markForCheck();
         }),
       )
       .subscribe({
-        next: ({ actual, previo, honor }) => {
+        next: ({ actual, previo }) => {
           const d = actual;
           this.datos = d;
-          this.cuadroHonor = honor;
+          this.carrosFiltro = (d.unidadesSemaforo ?? []).map((u) => ({
+            id: u.id,
+            nomenclatura: u.nomenclatura,
+            nombre: u.nombre,
+          }));
+          this.actualizarAniosDisponibles(d.aniosConDatos ?? []);
           this.actualizarStats(d);
           this.mesesChart = this.buildMesesChart(d, previo);
           this.maxMes = Math.max(
             ...this.mesesChart.map((m) => Math.max(m.cantidadActual, m.cantidadPrev)),
             1,
           );
+          this.tiposEmergenciaTopList = [...(d.porTipo ?? [])]
+            .sort(
+              (a, b) =>
+                b.cantidad - a.cantidad || a.claveEmergencia.localeCompare(b.claveEmergencia, 'es'),
+            )
+            .slice(0, 8);
+          this.maxPorTipoVal = Math.max(...this.tiposEmergenciaTopList.map((x) => x.cantidad), 1);
+          this.maxHeatVal = this.calcularMaxHeat(d.heatmapSemanas ?? []);
+          if (this.mostrarCuadroHonor && (!this.cuadroHonorCargado || this.cuadroHonorAnio !== this.anio)) {
+            this.cargarCuadroHonor();
+          }
+          this.cdr.markForCheck();
         },
         error: () => {
           this.error = 'No se pudo cargar el dashboard. ¿Está el backend en ejecución?';
+          this.cdr.markForCheck();
         },
+      });
+  }
+
+  private cargarCuadroHonor(): void {
+    this.reportesApi
+      .cuadroHonor(this.anio)
+      .pipe(catchError(() => of(null)))
+      .subscribe((honor) => {
+        this.cuadroHonor = honor;
+        this.cuadroHonorCargado = true;
+        this.cuadroHonorAnio = this.anio;
+        this.cdr.markForCheck();
       });
   }
 
@@ -166,6 +217,13 @@ export class DashboardComponent implements OnInit, OnDestroy {
       const cantidadPrev = previo?.porMes.find((p) => p.periodo === periodoPrev)?.cantidad ?? 0;
       return { mes, cantidadActual, cantidadPrev };
     });
+  }
+
+  private actualizarAniosDisponibles(aniosConDatos: number[]): void {
+    const set = new Set(this.aniosDisponibles);
+    for (const a of aniosConDatos) set.add(a);
+    this.aniosDisponibles.length = 0;
+    this.aniosDisponibles.push(...[...set].sort((a, b) => b - a));
   }
 
   private actualizarStats(d: DashboardResumenDto): void {
@@ -198,10 +256,23 @@ export class DashboardComponent implements OnInit, OnDestroy {
 
   onMesChartBarEnter(ix: number, serie: 'a' | 'p'): void {
     this.chartBarHover = { im: ix, serie };
+    this.cdr.markForCheck();
   }
 
   clearChartBarHover(): void {
     this.chartBarHover = null;
+    this.cdr.markForCheck();
+  }
+
+  cantidadBarraMesHover(m: { cantidadActual: number; cantidadPrev: number }): number {
+    const h = this.chartBarHover;
+    if (!h) return 0;
+    return h.serie === 'a' ? m.cantidadActual : m.cantidadPrev;
+  }
+
+  alturaBarraMes(cantidad: number, max: number): number {
+    if (cantidad <= 0) return 0;
+    return Math.max((cantidad / max) * 100, 5);
   }
 
   tooltipBarraMesActual(m: { mes: string; cantidadActual: number }): string {
@@ -215,9 +286,26 @@ export class DashboardComponent implements OnInit, OnDestroy {
     return `${m.mes} ${y}: ${n} ${n === 1 ? 'emergencia' : 'emergencias'}`;
   }
 
+  private inicioHeatmap(): Date {
+    const fin = new Date();
+    fin.setHours(23, 59, 59, 999);
+    const inicio = new Date(fin);
+    inicio.setHours(0, 0, 0, 0);
+    const diaSemana = inicio.getDay();
+    const diasHastaLunes = diaSemana === 0 ? 6 : diaSemana - 1;
+    inicio.setDate(inicio.getDate() - diasHastaLunes - (DashboardComponent.HEATMAP_SEMANAS - 1) * 7);
+    return inicio;
+  }
+
+  heatmapEtiqueta(iw: number, id: number, val: number): string {
+    const celda = new Date(this.inicioHeatmap());
+    celda.setDate(celda.getDate() + iw * 7 + id);
+    const fecha = formatDate(celda, 'dd/MM/yyyy', 'es-CL');
+    return `${fecha}: ${val} ${val === 1 ? 'emergencia' : 'emergencias'}`;
+  }
+
   maxPorTipo(): number {
-    const t = this.tiposEmergenciaTop();
-    return Math.max(...t.map((x) => x.cantidad), 1);
+    return this.maxPorTipoVal;
   }
 
   /** Color de la barra según el número de llamados (volumen alto = rojo / anaranjado). */
@@ -232,11 +320,23 @@ export class DashboardComponent implements OnInit, OnDestroy {
   }
 
   tiposEmergenciaTop(): Array<{ claveEmergencia: string; cantidad: number }> {
-    return (this.datos?.porTipo ?? []).slice(0, 8);
+    return this.tiposEmergenciaTopList;
+  }
+
+  chartSinDatosAnio(): boolean {
+    if (!this.datos) return false;
+    return this.mesesChart.every((m) => m.cantidadActual === 0 && m.cantidadPrev === 0);
+  }
+
+  otrosAniosConDatos(): number[] {
+    return (this.datos?.aniosConDatos ?? []).filter((a) => a !== this.anio);
   }
 
   maxHeat(): number {
-    const h = this.datos?.heatmapSemanas ?? [];
+    return this.maxHeatVal;
+  }
+
+  private calcularMaxHeat(h: number[][]): number {
     let m = 0;
     for (const row of h) {
       for (const v of row) {
@@ -247,11 +347,11 @@ export class DashboardComponent implements OnInit, OnDestroy {
   }
 
   heatClass(val: number): string {
-    if (val === 0) return 'bg-gray-800';
-    const ratio = val / this.maxHeat();
-    if (ratio < 0.25) return 'bg-red-900';
-    if (ratio < 0.5) return 'bg-red-700';
-    if (ratio < 0.75) return 'bg-red-600';
+    if (val <= 0) return 'bg-gray-800';
+    if (val === 1) return 'bg-red-950';
+    if (val === 2) return 'bg-red-900';
+    if (val <= 4) return 'bg-red-700';
+    if (val <= 6) return 'bg-red-600';
     return 'bg-red-500';
   }
 
@@ -274,8 +374,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
   }
 
   etiquetaClave(clave: string): string {
-    const f = this.clavesTipo.find((c) => c.value === clave);
-    return f?.label ?? clave;
+    return this.catalogoEmergencias.etiqueta(clave);
   }
 
   /** Tooltip en filtros cuando el texto visible queda truncado en móvil. */
@@ -290,7 +389,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
     if (this.unidadFiltro === 'todas') {
       return 'Todas las unidades';
     }
-    const c = this.carros.find((x) => x.id === this.unidadFiltro);
+    const c = this.carrosFiltro.find((x) => String(x.id) === String(this.unidadFiltro));
     return c ? `${c.nomenclatura}${c.nombre ? ' · ' + c.nombre : ''}` : 'Unidad';
   }
 
@@ -432,17 +531,11 @@ export class DashboardComponent implements OnInit, OnDestroy {
 
   toggleCuadroHonor(): void {
     this.mostrarCuadroHonor = !this.mostrarCuadroHonor;
+    if (this.mostrarCuadroHonor && !this.cuadroHonorCargado) {
+      this.cargarCuadroHonor();
+    }
+    this.cdr.markForCheck();
   }
 
-  cargoCuadroHonor(cargo: string | null | undefined): string {
-    const raw = String(cargo ?? '')
-      .trim()
-      .toUpperCase();
-    if (!raw) return 'Sin cargo';
-    return raw
-      .replace(/_COMPANIA/g, '')
-      .replace(/_/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-  }
+  etiquetaCuadroHonorFila = etiquetaCuadroHonor;
 }

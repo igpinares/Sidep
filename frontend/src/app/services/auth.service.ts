@@ -1,4 +1,4 @@
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import { Router } from '@angular/router';
 import {
@@ -10,26 +10,28 @@ import {
   shareReplay,
   switchMap,
   tap,
+  throwError,
 } from 'rxjs';
 import { AuthLocalStorageService, mapLoginUsuarioASesion } from '../core/auth';
-import type { LoginResponseDto, SesionUsuarioDto } from '../models/auth.dto';
+import {
+  consumirMensajeAccesoBloqueado,
+  esErrorUsuarioInactivo,
+  guardarMensajeAccesoBloqueado,
+} from '../core/auth/acceso-bloqueado.util';
+import { limpiarBienvenidaSesionAlLogout } from '../core/welcome-overlay-session';
+import type { SesionUsuarioDto } from '../models/auth.dto';
+import { mensajeApiError } from '../utils/api-error.util';
 
-/**
- * Orquesta autenticación: HTTP + estado en memoria + persistencia vía AuthLocalStorageService.
- * Reglas de negocio de sesión viven aquí; el guard solo pregunta “¿puede pasar?”.
- */
 @Injectable({ providedIn: 'root' })
 export class AuthService {
   private readonly http = inject(HttpClient);
   private readonly router = inject(Router);
   private readonly storage = inject(AuthLocalStorageService);
 
-  /** Estado reactivo del usuario (sidebar, guards, etc.). */
   private readonly userSubject = new BehaviorSubject<SesionUsuarioDto | null>(
     this.storage.getUsuarioGuardado(),
   );
 
-  /** Evita varias peticiones GET /me en paralelo (App + guard). */
   private meRequest$: Observable<SesionUsuarioDto | null> | null = null;
 
   readonly usuario$ = this.userSubject.asObservable();
@@ -50,13 +52,17 @@ export class AuthService {
     this.meRequest$ = null;
   }
 
-  login(email: string, password: string): Observable<SesionUsuarioDto> {
+  login(rut: string, password: string): Observable<SesionUsuarioDto> {
     this.invalidateSesionCache();
-    return this.http.post<LoginResponseDto>('/api/auth/login', { email, password }).pipe(
+    // Accedemos a 'resp.data' porque el backend ahora envía el objeto envuelto
+    return this.http.post<any>('/api/auth/login', { rut, password }).pipe(
       tap((resp) => {
-        this.storage.setToken(resp.token);
+        this.storage.setToken(resp.data.token);
+        if (resp.data.refreshToken) {
+          this.storage.setRefreshToken(resp.data.refreshToken);
+        }
       }),
-      map((resp) => mapLoginUsuarioASesion(resp.usuario)),
+      map((resp) => mapLoginUsuarioASesion(resp.data.usuario)),
       tap((user) => {
         this.userSubject.next(user);
         this.storage.setUsuarioGuardado(user);
@@ -65,30 +71,7 @@ export class AuthService {
   }
 
   loginDemo(): Observable<SesionUsuarioDto> {
-    this.invalidateSesionCache();
-    return this.http.post<LoginResponseDto>('/api/auth/login-demo', {}).pipe(
-      tap((resp) => {
-        this.storage.setToken(resp.token);
-      }),
-      map((resp) => mapLoginUsuarioASesion(resp.usuario)),
-      tap((user) => {
-        this.userSubject.next(user);
-        this.storage.setUsuarioGuardado(user);
-      }),
-      catchError(() => {
-        const user: SesionUsuarioDto = {
-          id: 0,
-          nombre: 'Modo Demo Local',
-          rol: 'ADMIN',
-          email: 'demo@local',
-          rut: '00.000.000-0',
-          activo: true,
-          requiereCambioPassword: false,
-        };
-        this.activarSesionLocal('demo-local-token', user);
-        return of(user);
-      }),
-    );
+    return throwError(() => new Error('El modo demo está deshabilitado. Usa tu RUT y contraseña institucional.'));
   }
 
   /** Valida el token con el servidor y actualiza usuario en memoria y en disco. */
@@ -101,11 +84,24 @@ export class AuthService {
     if (!this.meRequest$) {
       this.meRequest$ = this.http.get<SesionUsuarioDto>('/api/auth/me').pipe(
         tap((u) => {
+          if (u && u.activo === false) {
+            throw new HttpErrorResponse({
+              status: 403,
+              error: {
+                codigo: 'USUARIO_INACTIVO',
+                message: 'Tu acceso a SIDEP está restringido.',
+              },
+            });
+          }
           this.userSubject.next(u);
           this.storage.setUsuarioGuardado(u);
         }),
         map((u) => u),
-        catchError(() => {
+        catchError((err) => {
+          if (esErrorUsuarioInactivo(err)) {
+            this.cerrarSesionPorAccesoBloqueado(mensajeApiError(err, 'Tu acceso a SIDEP está restringido.'));
+            return of(null);
+          }
           this.clearLocal();
           this.userSubject.next(null);
           return of(null);
@@ -117,7 +113,7 @@ export class AuthService {
   }
 
   cambiarPasswordSesion(passwordActual: string, passwordNueva: string): Observable<SesionUsuarioDto> {
-    return this.http.post<{ ok: boolean }>('/api/auth/cambiar-password-sesion', {
+    return this.http.patch<{ ok: boolean }>('/api/rrhh/mi-perfil/password', {
       passwordActual,
       passwordNueva,
     }).pipe(
@@ -136,7 +132,20 @@ export class AuthService {
     this.http.post('/api/auth/logout', {}).pipe(catchError(() => of(null))).subscribe();
     this.clearLocal();
     this.userSubject.next(null);
+    limpiarBienvenidaSesionAlLogout();
     void this.router.navigateByUrl('/login');
+  }
+
+  cerrarSesionPorAccesoBloqueado(mensaje: string): void {
+    guardarMensajeAccesoBloqueado(mensaje);
+    this.clearLocal();
+    this.userSubject.next(null);
+    limpiarBienvenidaSesionAlLogout();
+    void this.router.navigateByUrl('/login');
+  }
+
+  consumirAvisoAccesoBloqueado(): string | null {
+    return consumirMensajeAccesoBloqueado();
   }
 
   private clearLocal(): void {
@@ -149,5 +158,9 @@ export class AuthService {
     this.storage.setUsuarioGuardado(user);
     this.invalidateSesionCache();
     this.userSubject.next(user);
+  }
+
+  register(datos: any): Observable<any> {
+    return this.http.post('/api/auth/register', datos);
   }
 }

@@ -1,7 +1,8 @@
 import { CommonModule } from '@angular/common';
-import { Component, ElementRef, OnInit, ViewChild, inject } from '@angular/core';
+import { Component, DestroyRef, ElementRef, OnInit, ViewChild, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
+import { catchError, forkJoin, of } from 'rxjs';
 import type { ChecklistRegistroDto } from '../../models/checklist.dto';
 import type { CarroDto } from '../../models/carro.dto';
 import type { UsuarioListaDto } from '../../models/usuario.dto';
@@ -10,14 +11,38 @@ import { AuthService } from '../../services/auth.service';
 import { ChecklistsService } from '../../services/checklists.service';
 import { PdfExportService } from '../../services/pdf-export.service';
 import { ToastService } from '../../services/toast.service';
+import { ConfirmDialogService } from '../../services/confirm-dialog.service';
+import { BorradorLocalService } from '../../services/borrador-local.service';
 import { UsuariosService } from '../../services/usuarios.service';
 import { SidEmptyStateComponent } from '../../shared/sid-empty-state.component';
+import { SidDateInputComponent } from '../../shared/sid-date-input.component';
 import { SidepIconsModule } from '../../shared/sidep-icons.module';
 import { splitFechaHoraEsCl } from '../../shared/fecha-hora-split';
 import { firmaEfectiva } from '../../utils/firma-resolver';
 import type { EstadoChecklist } from '../../models/checklist.dto';
 import { calcularEstadoChecklist, etiquetaEstadoChecklist } from '../../utils/checklist-estado';
 import { etiquetaCompletandoOCompletado } from '../../utils/etiqueta-completitud';
+import { filtrarUsuariosChecklist } from '../../utils/usuarios-checklist.util';
+import { crearControlEdicionPendiente } from '../../utils/edicion-pendiente.util';
+import {
+  mensajePresionAireInvalida,
+  normalizarPresionAireEra,
+} from '../../utils/checklist-cantidad.util';
+import { confirmarDescartarCambios } from '../../utils/confirmar-descartar.util';
+import type { ComponenteConEdicionPendiente } from '../../guards/edicion-pendiente.guard';
+import { registrarEdicionPendienteGlobal } from '../../utils/registrar-edicion-pendiente-global.util';
+import { etiquetaUnidadCarro } from '../../utils/etiqueta-unidad-carro';
+import { SidEdicionPendienteBannerComponent } from '../../shared/sid-edicion-pendiente-banner.component';
+import { SidPlantillaEdicionBannerComponent } from '../../shared/sid-plantilla-edicion-banner.component';
+import { nombreListaSoloPersona } from '../usuarios/usuario-registro.constants';
+import { exportarExcelSidep } from '../../utils/excel-export.util';
+import { SIDEP_ACTION_ICON } from '../../shared/sidep-action-icons';
+import {
+  formatearFechaBorradorLocal,
+  manejarErrorGuardadoConBorradorLocal,
+} from '../../utils/borrador-local.util';
+import { CambioEstadoDialogService } from '../../services/cambio-estado-dialog.service';
+import { solicitarMotivoCambioEstado } from '../../utils/cambio-estado.util';
 
 export type EraEquipo = {
   numero: number;
@@ -156,10 +181,14 @@ const ERA_PRESETS_UNIDAD: Record<string, EraPreset> = {
 @Component({
   selector: 'app-checklist-era',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, SidepIconsModule, SidEmptyStateComponent],
+  imports: [CommonModule, FormsModule, RouterLink, SidepIconsModule, SidEmptyStateComponent, SidDateInputComponent, SidEdicionPendienteBannerComponent, SidPlantillaEdicionBannerComponent],
   templateUrl: './checklist-era.component.html',
 })
-export class ChecklistEraComponent implements OnInit {
+export class ChecklistEraComponent implements OnInit, ComponenteConEdicionPendiente {
+  readonly nombreListaSoloPersona = nombreListaSoloPersona;
+  readonly icon = SIDEP_ACTION_ICON;
+  readonly etiquetaEstadoChecklist = etiquetaEstadoChecklist;
+
   @ViewChild('firmaCanvas') firmaCanvas?: ElementRef<HTMLCanvasElement>;
   @ViewChild('firmaCanvasInspector') firmaCanvasInspector?: ElementRef<HTMLCanvasElement>;
 
@@ -169,6 +198,16 @@ export class ChecklistEraComponent implements OnInit {
   private readonly checklistsApi = inject(ChecklistsService);
   private readonly pdfExport = inject(PdfExportService);
   private readonly toast = inject(ToastService);
+  private readonly borradorLocal = inject(BorradorLocalService);
+  private readonly cambioEstadoDialog = inject(CambioEstadoDialogService);
+  estadoChecklistUi: EstadoChecklist = 'PENDIENTE';
+  private readonly confirmDialog = inject(ConfirmDialogService);
+
+  constructor() {
+    const destroyRef = inject(DestroyRef);
+    registrarEdicionPendienteGlobal(destroyRef, () => this.tieneEdicionPendiente());
+  }
+
   readonly optSiNo = ['', 'Si', 'No'];
   readonly optOperativo = ['', 'Operativo', 'No Operativo'];
   readonly optBueno = ['', 'Bueno', 'Regular', 'Malo'];
@@ -192,7 +231,9 @@ export class ChecklistEraComponent implements OnInit {
   totalHistorialEra = 0;
   historialGeneralLoading = false;
   historialGeneralError: string | null = null;
-  filtroUnidad = '';
+  /** Nomenclaturas; vacío = todas (consulta al servidor). */
+  /** Nomenclatura seleccionada; TODAS = sin filtro. */
+  filtroUnidadEra: string | 'TODAS' = 'TODAS';
   filtroDesde = '';
   filtroHasta = '';
   mostrarRegistro = false;
@@ -203,12 +244,13 @@ export class ChecklistEraComponent implements OnInit {
   eraHistorialVer: ChecklistRegistroDto | null = null;
 
   unidad = 'R-1';
-  cuarteleroId: number | '' = '';
+  cuarteleroId: string = '';
   inspector = '';
   grupoGuardia = '';
   /** Fecha planificada de inspección (YYYY-MM-DD). */
   fechaInspeccion = '';
   observaciones = '';
+  estadoChecklistSeleccionado: EstadoChecklist = 'PENDIENTE';
 
   /** ISO fecha/hora en “Fecha de cierre / firma” (al trazar la firma OBAC). */
   fechaCierreChecklist: string | null = null;
@@ -236,11 +278,52 @@ export class ChecklistEraComponent implements OnInit {
   motivoEdicionPlantilla = '';
   private snapshotPlantillaEra: { equipos: EraEquipo[]; recambios: CilindroRecambio[] } | null = null;
 
+  private readonly controlEdicion = crearControlEdicionPendiente(() => ({
+    unidad: this.unidad,
+    cuarteleroId: this.cuarteleroId,
+    inspector: this.inspector,
+    grupoGuardia: this.grupoGuardia,
+    fechaInspeccion: this.fechaInspeccion,
+    observaciones: this.observaciones,
+    equipos: this.equipos,
+    recambios: this.recambios,
+  }));
+
+  tieneEdicionPendiente(): boolean {
+    if (this.loading || this.saving || this.savingBorrador) return false;
+    if (this.editandoPlantilla && this.plantillaEraTieneCambios()) return true;
+    if (!this.mostrarRegistro) return false;
+    return this.controlEdicion.tieneCambios();
+  }
+
+  get puedeEditarEstadoChecklist(): boolean {
+    const rol = this.auth.usuarioActual?.rol?.toUpperCase() ?? '';
+    return rol === 'ADMIN' || rol === 'CAPITAN' || rol === 'TENIENTE';
+  }
+
+  estadoChecklistSugeridoEra(): EstadoChecklist {
+    const total = this.equipos.length + this.recambios.length;
+    const ok =
+      this.equipos.filter((e) => e.arnesCondicion === 'Operativo').length +
+      this.recambios.filter((r) => r.condicionGeneral === 'Operativo').length;
+    return calcularEstadoChecklist(total, ok, this.observaciones);
+  }
+
+  checklistTieneCambios(): boolean {
+    if (this.editandoPlantilla) return this.plantillaEraTieneCambios();
+    if (!this.mostrarRegistro) return false;
+    return this.controlEdicion.tieneCambios();
+  }
+
   ngOnInit(): void {
-    Promise.all([this.carrosApi.listar().toPromise(), this.usuariosApi.listar().toPromise()])
-      .then(([carros, usuarios]) => {
+    forkJoin({
+      carros: this.carrosApi.listar().pipe(catchError(() => of([] as CarroDto[]))),
+      usuarios: this.usuariosApi.voluntariosParaSelect(),
+    }).subscribe({
+      next: ({ carros, usuarios }) => {
         this.carros = carros ?? [];
-        this.usuarios = usuarios ?? [];
+        this.usuarios = filtrarUsuariosChecklist(usuarios ?? []);
+        this.error = null;
         if (this.carros.length > 0) {
           const pref = this.carros.find((c) => c.nomenclatura === 'R-1') ?? this.carros[0];
           this.unidad = pref.nomenclatura;
@@ -257,12 +340,13 @@ export class ChecklistEraComponent implements OnInit {
           this.restaurarFirmaDesdeServidor(this.firmaInicialServidor);
           this.restaurarFirmaInspectorDesdeServidor(this.firmaInspectorInicialServidor);
         }, 0);
-      })
-      .catch(() => {
+      },
+      error: () => {
         this.error = 'No se pudieron cargar carros/usuarios para checklist ERA.';
         this.loading = false;
         setTimeout(() => this.inicializarCanvasFirma(), 0);
-      });
+      },
+    });
   }
 
   private readonly imagenFallbackCarro =
@@ -305,15 +389,34 @@ export class ChecklistEraComponent implements OnInit {
 
   activarEdicionPlantilla(): void {
     if (!this.puedeEditarPlantilla) return;
+    this.error = null;
     this.motivoEdicionPlantilla = '';
     this.snapshotPlantillaEra = {
       equipos: this.clonarListaEquipos(),
       recambios: this.clonarListaRecambios(),
     };
     this.editandoPlantilla = true;
+    this.toast.info('Modo edición de plantilla ERA activado. Guarda los cambios con «Guardar plantilla».');
   }
 
   cancelarEdicionPlantilla(): void {
+    void this.intentarCancelarEdicionPlantilla();
+  }
+
+  private plantillaEraTieneCambios(): boolean {
+    if (!this.snapshotPlantillaEra) return false;
+    return (
+      JSON.stringify(this.equipos) !== JSON.stringify(this.snapshotPlantillaEra.equipos) ||
+      JSON.stringify(this.recambios) !== JSON.stringify(this.snapshotPlantillaEra.recambios)
+    );
+  }
+
+  async intentarCancelarEdicionPlantilla(): Promise<void> {
+    const ok = await confirmarDescartarCambios(this.confirmDialog, this.plantillaEraTieneCambios(), {
+      title: 'Salir de edición de plantilla',
+      message: 'Hay cambios en la plantilla ERA sin guardar. ¿Deseas descartarlos?',
+    });
+    if (!ok) return;
     if (this.snapshotPlantillaEra) {
       this.equipos = this.clonarListaEquiposDesde(this.snapshotPlantillaEra.equipos);
       this.recambios = this.clonarListaRecambiosDesde(this.snapshotPlantillaEra.recambios);
@@ -332,13 +435,15 @@ export class ChecklistEraComponent implements OnInit {
 
   guardarPlantillaEra(): void {
     if (!this.puedeEditarPlantilla || this.guardandoPlantilla) return;
+    this.error = null;
     const plantilla = {
       equipos: this.equipos.map((e) => ({ ...e })),
       recambios: this.recambios.map((r) => ({ ...r })),
     };
     this.guardandoPlantilla = true;
+    // @ts-ignore
     this.checklistsApi.guardarPlantilla('ERA', this.unidad, plantilla).subscribe({
-      next: (ok) => {
+      next: (ok : any) => {
         this.guardandoPlantilla = false;
         if (!ok) {
           this.toast.error('No se pudo guardar plantilla ERA.');
@@ -348,7 +453,8 @@ export class ChecklistEraComponent implements OnInit {
         this.snapshotPlantillaEra = null;
         const extra = this.motivoEdicionPlantilla.trim();
         this.motivoEdicionPlantilla = '';
-        this.toast.exito(extra ? `Plantilla ERA guardada. Motivo: ${extra}` : 'Plantilla ERA guardada.');
+        this.controlEdicion.marcarLimpio();
+        this.toast.exito(extra ? `Plantilla ERA guardada. Motivo: ${extra}` : 'Plantilla ERA guardada correctamente.');
       },
       error: () => {
         this.guardandoPlantilla = false;
@@ -409,6 +515,7 @@ export class ChecklistEraComponent implements OnInit {
   }
 
   private limpiarCapturaRegistroEra(): void {
+    this.resetEstadoCanvasFirma();
     this.inspector = '';
     this.grupoGuardia = '';
     this.cuarteleroId = '';
@@ -422,8 +529,9 @@ export class ChecklistEraComponent implements OnInit {
   }
 
   private aplicarPlantillaDesdeServidorOPresetParaUnidad(unidad: string): void {
+    // @ts-ignore
     this.checklistsApi.obtenerPlantilla('ERA', unidad).subscribe({
-      next: (raw) => {
+      next: (raw : any) => {
         const aplicada = this.aplicarPlantillaServidorOEraSiValida(raw);
         if (!aplicada) {
           this.aplicarPresetUnidadSinApi(unidad);
@@ -461,15 +569,110 @@ export class ChecklistEraComponent implements OnInit {
     this.snapshotPlantillaEra = null;
     this.limpiarCapturaRegistroEra();
     this.aplicarPlantillaDesdeServidorOPresetParaUnidad(this.unidad);
+    this.estadoChecklistSeleccionado = this.estadoChecklistSugeridoEra();
+    this.estadoChecklistUi = this.estadoChecklistSeleccionado;
     setTimeout(() => {
+      this.resetEstadoCanvasFirma();
       this.inicializarCanvasFirma();
       this.inicializarCanvasFirmaInspector();
+      this.controlEdicion.marcarLimpio();
     }, 0);
     this.refrescarHistorialEra();
+    void this.ofrecerRestaurarBorradorLocal();
+  }
+
+  private payloadBorradorLocal() {
+    return {
+      cuarteleroId: this.cuarteleroId,
+      inspector: this.inspector,
+      grupoGuardia: this.grupoGuardia,
+      observaciones: this.observaciones,
+      fechaInspeccion: this.fechaInspeccion,
+      equipos: this.equipos,
+      recambios: this.recambios,
+      firmaOficial: this.firmaResueltaObac() || null,
+      firmaInspector: this.firmaResueltaInspector() || null,
+      estadoChecklistSeleccionado: this.estadoChecklistSeleccionado,
+    };
+  }
+
+  private async ofrecerRestaurarBorradorLocal(): Promise<void> {
+    const saved = this.borradorLocal.obtener<ReturnType<ChecklistEraComponent['payloadBorradorLocal']>>(
+      'checklist-era',
+      this.unidad,
+    );
+    if (!saved) return;
+    const ok = await this.confirmDialog.abrir({
+      title: 'Borrador sin conexión',
+      message: `Hay un borrador ERA guardado en este dispositivo (${formatearFechaBorradorLocal(saved.meta.guardadoEn)}). ¿Restaurarlo?`,
+      confirmText: 'Restaurar',
+      cancelText: 'Descartar',
+    });
+    if (!ok) {
+      this.borradorLocal.eliminar('checklist-era', this.unidad);
+      return;
+    }
+    const p = saved.payload;
+    this.cuarteleroId = p.cuarteleroId ?? this.cuarteleroId;
+    this.inspector = p.inspector ?? '';
+    this.grupoGuardia = p.grupoGuardia ?? '';
+    this.observaciones = p.observaciones ?? '';
+    this.fechaInspeccion = p.fechaInspeccion ?? '';
+    this.equipos = p.equipos ?? this.equipos;
+    this.recambios = p.recambios ?? this.recambios;
+    this.estadoChecklistSeleccionado = p.estadoChecklistSeleccionado ?? this.estadoChecklistSeleccionado;
+    setTimeout(() => {
+      this.restaurarFirmaDesdeServidor(p.firmaOficial ?? null);
+      this.restaurarFirmaInspectorDesdeServidor(p.firmaInspector ?? null);
+    }, 0);
+    this.toast.exito('Borrador ERA local restaurado. Recuerda sincronizarlo con el servidor.');
+    setTimeout(() => this.controlEdicion.marcarLimpio(), 0);
+  }
+
+  async cambiarEstadoChecklistSeleccionado(nuevo: EstadoChecklist): Promise<void> {
+    const anterior = this.estadoChecklistSeleccionado;
+    if (nuevo === anterior) {
+      this.estadoChecklistUi = anterior;
+      return;
+    }
+    const confirmacion = await solicitarMotivoCambioEstado(this.cambioEstadoDialog, {
+      title: 'Cambiar estado del checklist ERA',
+      message: `Unidad ${this.unidad}. El cambio manual queda registrado.`,
+      estadoAnterior: etiquetaEstadoChecklist(anterior),
+      estadoNuevo: etiquetaEstadoChecklist(nuevo),
+    });
+    if (!confirmacion) {
+      this.estadoChecklistUi = anterior;
+      return;
+    }
+    this.estadoChecklistSeleccionado = nuevo;
+    this.estadoChecklistUi = nuevo;
   }
 
   volverSeleccionUnidad(): void {
+    void this.intentarVolverSeleccionUnidad();
+  }
+
+  async intentarVolverSeleccionUnidad(opciones?: { forzar?: boolean }): Promise<void> {
+    if (!opciones?.forzar && this.mostrarRegistro && this.tieneEdicionPendiente()) {
+      const ok = await confirmarDescartarCambios(this.confirmDialog, true, {
+        title: 'Salir del registro',
+        message: 'Tienes un checklist ERA en curso sin guardar. ¿Deseas descartar los cambios?',
+      });
+      if (!ok) return;
+      this.controlEdicion.marcarLimpio();
+    }
+    this.resetEstadoCanvasFirma();
     this.mostrarRegistro = false;
+  }
+
+  private resetEstadoCanvasFirma(): void {
+    this.firmaCanvasInicializado = false;
+    this.firmaCanvasInspectorInicializado = false;
+    this.ctx = null;
+    this.ctxInspector = null;
+    this.dibujandoFirma = false;
+    this.dibujandoFirmaInspector = false;
   }
 
   nombreCarroActual(): string {
@@ -655,7 +858,7 @@ export class ChecklistEraComponent implements OnInit {
   private pintarFondoFirma(): void {
     const canvas = this.firmaCanvas?.nativeElement;
     if (!canvas || !this.ctx) return;
-    this.ctx.fillStyle = '#0a0a0a';
+    this.ctx.fillStyle = '#000000';
     this.ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
 
@@ -668,7 +871,7 @@ export class ChecklistEraComponent implements OnInit {
 
   private moverTrazo(x: number, y: number): void {
     if (!this.dibujandoFirma || !this.ctx) return;
-    this.ctx.strokeStyle = '#ffffff';
+    this.ctx.strokeStyle = '#f5f5f5';
     this.ctx.lineWidth = 2;
     this.ctx.lineCap = 'round';
     this.ctx.lineJoin = 'round';
@@ -693,7 +896,7 @@ export class ChecklistEraComponent implements OnInit {
   private pintarFondoFirmaInspector(): void {
     const canvas = this.firmaCanvasInspector?.nativeElement;
     if (!canvas || !this.ctxInspector) return;
-    this.ctxInspector.fillStyle = '#0a0a0a';
+    this.ctxInspector.fillStyle = '#000000';
     this.ctxInspector.fillRect(0, 0, canvas.width, canvas.height);
   }
 
@@ -706,7 +909,7 @@ export class ChecklistEraComponent implements OnInit {
 
   private moverTrazoInspector(x: number, y: number): void {
     if (!this.dibujandoFirmaInspector || !this.ctxInspector) return;
-    this.ctxInspector.strokeStyle = '#ffffff';
+    this.ctxInspector.strokeStyle = '#f5f5f5';
     this.ctxInspector.lineWidth = 2;
     this.ctxInspector.lineCap = 'round';
     this.ctxInspector.lineJoin = 'round';
@@ -820,10 +1023,14 @@ export class ChecklistEraComponent implements OnInit {
   }
 
   private refrescarHistorialEra(): void {
+    
     if (!this.unidad.trim()) return;
+    
     this.historialLoading = true;
+    // @ts-ignore
     this.checklistsApi.historialEraUnidad(this.unidad).subscribe({
-      next: (rows) => {
+      
+      next: (rows : any) => {
         this.historialEra = rows ?? [];
         this.historialLoading = false;
       },
@@ -835,8 +1042,9 @@ export class ChecklistEraComponent implements OnInit {
   }
 
   private cargarUltimosEraPorUnidad(): void {
+    // @ts-ignore
     this.checklistsApi.eraUltimosPorUnidad().subscribe({
-      next: (rows) => {
+      next: (rows : any) => {
         this.historialUltimosPorUnidad = rows ?? [];
       },
       error: () => {
@@ -849,15 +1057,19 @@ export class ChecklistEraComponent implements OnInit {
     this.historialGeneralLoading = true;
     this.historialGeneralError = null;
     this.checklistsApi
+    // @ts-ignore
       .eraPagina({
         page: this.paginaHistorial,
         pageSize: this.tamanioPaginaHistorial,
-        unidad: this.filtroUnidad || undefined,
+        unidades:
+          this.filtroUnidadEra !== 'TODAS' && this.filtroUnidadEra.trim()
+            ? this.filtroUnidadEra.trim()
+            : undefined,
         desde: this.filtroDesde || undefined,
         hasta: this.filtroHasta || undefined,
       })
       .subscribe({
-        next: (p) => {
+        next: (p : any) => {
           if (p.totalPages > 0 && this.paginaHistorial > p.totalPages) {
             this.paginaHistorial = p.totalPages;
             this.cargarTablaHistorialEra();
@@ -903,6 +1115,81 @@ export class ChecklistEraComponent implements OnInit {
     this.cargarTablaHistorialEra();
   }
 
+  exportarHistorialGeneralExcel(): void {
+    if (this.totalHistorialEra === 0 && this.historialGeneral.length === 0) {
+      this.toast.advertencia('No hay registros para exportar.');
+      return;
+    }
+    const pageSize = Math.max(this.totalHistorialEra, 1);
+    this.checklistsApi
+      .eraPagina({
+        page: 1,
+        pageSize,
+        unidades:
+          this.filtroUnidadEra !== 'TODAS' && this.filtroUnidadEra.trim()
+            ? this.filtroUnidadEra.trim()
+            : undefined,
+        desde: this.filtroDesde || undefined,
+        hasta: this.filtroHasta || undefined,
+      })
+      .subscribe({
+        next: (p) => {
+          const filas = p.items ?? [];
+          if (filas.length === 0) {
+            this.toast.advertencia('No hay registros para exportar.');
+            return;
+          }
+          const columnas = [
+            'Fecha',
+            'Hora',
+            'Unidad',
+            'Estado',
+            'Inspector',
+            'OBAC',
+            'Guardia',
+            'Cumplimiento',
+            'Equipos',
+            'Recambios',
+            'Observaciones',
+          ];
+          const body: string[][] = filas.map((h) => {
+            const fh = splitFechaHoraEsCl(h.fecha);
+            const det = (h.detalle ?? {}) as { equipos?: unknown[]; cilindrosRecambio?: unknown[] };
+            return [
+              fh.fecha,
+              fh.hora,
+              h.carro?.nomenclatura ?? h.unidad ?? '',
+              this.etiquetaEstadoEraTexto(h),
+              h.inspector ?? '',
+              h.cuartelero?.nombre ?? '',
+              String(h.grupoGuardia ?? ''),
+              this.porcentajeCumplimiento(h),
+              String(Array.isArray(det.equipos) ? det.equipos.length : (h.totalItems ?? '—')),
+              String(Array.isArray(det.cilindrosRecambio) ? det.cilindrosRecambio.length : '—'),
+              (h.observaciones ?? '').slice(0, 500),
+            ];
+          });
+          const unidadFiltro =
+            this.filtroUnidadEra !== 'TODAS' ? this.filtroUnidadEra : 'Todas las unidades';
+          exportarExcelSidep({
+            titulo: 'SIDEP · Historial checklist ERA',
+            meta: [`Registros: ${filas.length}`, `Unidad: ${unidadFiltro}`],
+            columnas,
+            filas: body,
+            nombreHoja: 'ERA',
+            nombreArchivo: `SIDEP-historial-checklist-era-${new Date().toISOString().slice(0, 10)}.xlsx`,
+            anchosCols: [12, 10, 10, 14, 20, 22, 12, 14, 10, 10, 36],
+          });
+          this.toast.exito('Historial ERA exportado a Excel.');
+        },
+        error: () => {
+          this.toast.error('No se pudo exportar el historial ERA.');
+        },
+      });
+  }
+
+  etiquetaUnidadCarro = etiquetaUnidadCarro;
+
   fechaHoraCard(iso: string | null | undefined): { fecha: string; hora: string } {
     return splitFechaHoraEsCl(iso);
   }
@@ -945,10 +1232,17 @@ export class ChecklistEraComponent implements OnInit {
     this.mostrarRegistro = true;
     this.editandoPlantilla = false;
     this.snapshotPlantillaEra = null;
-    this.unidad = h.carro.nomenclatura || this.unidad;
+    this.unidad = h.carro?.nomenclatura || h.unidad || this.unidad;
     this.inspector = h.inspector ?? '';
     this.grupoGuardia = h.grupoGuardia ?? '';
     this.observaciones = h.observaciones ?? '';
+    const obacId = String(h.cuarteleroId ?? h.cuartelero?.id ?? '').trim();
+    if (obacId) {
+      const match = this.usuarios.find((u) => u.id === obacId || u.rut === obacId);
+      this.cuarteleroId = match?.id ?? obacId;
+    } else {
+      this.cuarteleroId = '';
+    }
     const det = (h.detalle ?? {}) as {
       fechaInspeccion?: string;
       equipos?: EraEquipo[];
@@ -956,6 +1250,8 @@ export class ChecklistEraComponent implements OnInit {
     };
     if (det.fechaInspeccion) {
       this.fechaInspeccion = String(det.fechaInspeccion).slice(0, 10);
+    } else if (h.fecha) {
+      this.fechaInspeccion = String(h.fecha).slice(0, 10);
     }
     if (Array.isArray(det.equipos) && det.equipos.length > 0) {
       this.equipos = det.equipos;
@@ -965,7 +1261,11 @@ export class ChecklistEraComponent implements OnInit {
     }
     if (h.firmaOficial?.startsWith('data:image')) {
       this.firmaInicialServidor = h.firmaOficial;
+      this.fechaCierreChecklist = h.fecha ?? null;
       setTimeout(() => this.restaurarFirmaDesdeServidor(this.firmaInicialServidor), 0);
+    } else {
+      this.firmaInicialServidor = null;
+      this.fechaCierreChecklist = null;
     }
     const fInsp = h.firmaInspector?.trim();
     if (fInsp?.startsWith('data:image')) {
@@ -976,10 +1276,13 @@ export class ChecklistEraComponent implements OnInit {
       setTimeout(() => this.limpiarFirmaInspector(), 0);
     }
     setTimeout(() => {
+      this.resetEstadoCanvasFirma();
       this.inicializarCanvasFirma();
       this.inicializarCanvasFirmaInspector();
+      this.controlEdicion.marcarLimpio();
     }, 0);
-    this.flash(`Registro ${h.id} cargado para edición.`);
+    const etiquetaUnidad = h.carro?.nomenclatura ?? h.unidad ?? 'ERA';
+    this.toast.info(`Checklist ${etiquetaUnidad} cargado para edición.`);
   }
 
   verRegistroEra(h: ChecklistRegistroDto): void {
@@ -1022,12 +1325,12 @@ export class ChecklistEraComponent implements OnInit {
       cilindrosRecambio?: CilindroRecambio[];
     };
     this.pdfExport.exportarChecklistEra({
-      unidad: h.carro.nomenclatura || this.unidad,
-      nombreCarro: h.carro.nombre || this.nombreCarroActual(),
+      unidad: h.carro?.nomenclatura || this.unidad,
+      nombreCarro: h.carro?.nombre || this.nombreCarroActual(),
       fechaInspeccion: det.fechaInspeccion || h.fecha.slice(0, 10),
       inspector: h.inspector ?? '',
       grupoGuardia: h.grupoGuardia ?? '',
-      responsable: h.cuartelero.nombre ?? '',
+      responsable: h.cuartelero?.nombre ?? '',
       firmaInspector: h.firmaInspector ?? '',
       firmaOficial: h.firmaOficial ?? '',
       observaciones: h.observaciones ?? '',
@@ -1041,11 +1344,22 @@ export class ChecklistEraComponent implements OnInit {
     const index = this.equipos.length;
     this.equipos.push(eraEquipoVacio(index + 1));
     this.abrirSeccionesEquipo(index);
+    this.toast.info(`Equipo ERA ${index + 1} agregado a la plantilla.`);
   }
 
   agregarRecambio(): void {
     if (!this.editandoPlantilla) return;
-    this.recambios.push(cilindroRecambioVacio(this.recambios.length + 1, 'G1'));
+    const numero = this.recambios.length + 1;
+    this.recambios.push(cilindroRecambioVacio(numero, 'G1'));
+    this.toast.info(`Cilindro de recambio ${numero} agregado a la plantilla.`);
+  }
+
+  onPresionEquipoChange(equipo: EraEquipo, valor: string): void {
+    equipo.presion = normalizarPresionAireEra(valor);
+  }
+
+  onPresionRecambioChange(recambio: CilindroRecambio, valor: string): void {
+    recambio.presionAire = normalizarPresionAireEra(valor);
   }
 
   private claveSeccion(index: number, seccion: string): string {
@@ -1107,6 +1421,8 @@ export class ChecklistEraComponent implements OnInit {
       return 'Debe existir al menos un equipo ERA.';
     }
     for (const e of this.equipos) {
+      const presionInvalida = mensajePresionAireInvalida(e.presion);
+      if (presionInvalida) return presionInvalida;
       if (
         !e.marca.trim() ||
         !e.tipo.trim() ||
@@ -1134,6 +1450,8 @@ export class ChecklistEraComponent implements OnInit {
       return 'Debe existir al menos un cilindro de recambio.';
     }
     for (const c of this.recambios) {
+      const presionInvalida = mensajePresionAireInvalida(c.presionAire);
+      if (presionInvalida) return presionInvalida;
       if (
         !c.presionAire.trim() ||
         !c.codigoCilindro.trim() ||
@@ -1184,44 +1502,69 @@ export class ChecklistEraComponent implements OnInit {
     if (obacId === '') {
       return;
     }
+    const obacNombre = this.usuarios.find((u) => u.id === obacId)?.nombre ?? '';
     const total = this.equipos.length + this.recambios.length;
     const ok =
       this.equipos.filter((e) => e.arnesCondicion === 'Operativo').length +
       this.recambios.filter((r) => r.condicionGeneral === 'Operativo').length;
     this.error = null;
     this.saving = true;
-    this.checklistsApi
-      .guardarChecklistEra({
-        unidad: this.unidad,
-        cuarteleroId: obacId,
-        inspector: this.inspector,
-        grupoGuardia: this.grupoGuardia,
-        firmaOficial: firma,
-        firmaInspector,
-        observaciones: this.observaciones,
-        totalItems: total,
-        itemsOk: ok,
-        detalle: {
-          fechaInspeccion: this.fechaInspeccion,
-          equipos: this.equipos,
-          cilindrosRecambio: this.recambios,
-          borrador: false,
-        },
-      })
-      .subscribe({
-        next: (reg) => {
+    const syncBody: Record<string, unknown> = {
+      unidad: this.unidad,
+      cuarteleroId: obacId,
+      obacNombre,
+      inspector: this.inspector,
+      grupoGuardia: this.grupoGuardia,
+      firmaOficial: firma,
+      firmaInspector,
+      observaciones: this.observaciones,
+      totalItems: total,
+      itemsOk: ok,
+      estadoChecklist: this.estadoChecklistSeleccionado,
+      detalle: {
+        fechaInspeccion: this.fechaInspeccion,
+        equipos: this.equipos,
+        cilindrosRecambio: this.recambios,
+        borrador: false,
+        estadoChecklist: this.estadoChecklistSeleccionado,
+      },
+    };
+    this.checklistsApi.guardarChecklistEra(syncBody).subscribe({
+        next: (reg : any) => {
+          this.borradorLocal.eliminar('checklist-era', this.unidad);
           this.saving = false;
           this.error = null;
           if (reg?.fecha) {
             this.fechaCierreChecklist = reg.fecha;
           }
+          this.controlEdicion.marcarLimpio();
           this.refrescarHistorialEra();
           this.cargarHistorialGeneral();
           this.toast.exito('Checklist ERA guardado.');
+          void this.intentarVolverSeleccionUnidad({ forzar: true });
         },
-        error: () => {
-          this.error = 'No se pudo guardar checklist ERA.';
-          this.toast.error('No se pudo guardar el checklist ERA.');
+        error: (err) => {
+          if (
+            manejarErrorGuardadoConBorradorLocal(
+              this.borradorLocal,
+              this.toast,
+              'checklist-era',
+              this.unidad,
+              this.payloadBorradorLocal(),
+              err,
+              {
+                mensajeError: 'No se pudo guardar el checklist ERA.',
+                syncRequest: { kind: 'checklist-era', unidad: this.unidad, body: syncBody },
+                onGuardadoLocal: () => {
+                  this.controlEdicion.marcarLimpio();
+                },
+              },
+            )
+          ) {
+            this.error = null;
+          } else {
+            this.error = 'No se pudo guardar checklist ERA.';
+          }
           this.saving = false;
         },
       });
@@ -1233,6 +1576,7 @@ export class ChecklistEraComponent implements OnInit {
       return;
     }
     const obacBorrador = this.cuarteleroId;
+    const obacNombre = this.usuarios.find((u) => u.id === obacBorrador)?.nombre ?? '';
     this.error = null;
     this.savingBorrador = true;
     const total = this.equipos.length + this.recambios.length;
@@ -1241,39 +1585,61 @@ export class ChecklistEraComponent implements OnInit {
       this.recambios.filter((r) => r.condicionGeneral === 'Operativo').length;
     const firma = this.firmaResueltaObac();
     const firmaInspector = this.firmaResueltaInspector() || null;
-    this.checklistsApi
-      .guardarChecklistEra({
-        unidad: this.unidad,
-        cuarteleroId: obacBorrador,
-        inspector: this.inspector,
-        grupoGuardia: this.grupoGuardia,
-        firmaOficial: firma || null,
-        firmaInspector,
-        observaciones: this.observaciones,
-        totalItems: total,
-        itemsOk: ok,
-        detalle: {
-          fechaInspeccion: this.fechaInspeccion,
-          equipos: this.equipos,
-          cilindrosRecambio: this.recambios,
-          borrador: true,
-        },
-      })
-      .subscribe({
-        next: (reg) => {
+    const syncBody: Record<string, unknown> = {
+      unidad: this.unidad,
+      cuarteleroId: obacBorrador,
+      obacNombre,
+      inspector: this.inspector,
+      grupoGuardia: this.grupoGuardia,
+      firmaOficial: firma || null,
+      firmaInspector,
+      observaciones: this.observaciones,
+      totalItems: total,
+      itemsOk: ok,
+      detalle: {
+        fechaInspeccion: this.fechaInspeccion,
+        equipos: this.equipos,
+        cilindrosRecambio: this.recambios,
+        borrador: true,
+      },
+    };
+    this.checklistsApi.guardarChecklistEra(syncBody).subscribe({
+        next: (reg : any) => {
+          this.borradorLocal.eliminar('checklist-era', this.unidad);
           this.savingBorrador = false;
           this.error = null;
           if (reg?.fecha) {
             this.fechaCierreChecklist = reg.fecha;
           }
+          this.controlEdicion.marcarLimpio();
           this.refrescarHistorialEra();
           this.cargarHistorialGeneral();
           this.flash('Borrador guardado.');
           this.toast.exito('Borrador ERA guardado.');
+          void this.intentarVolverSeleccionUnidad({ forzar: true });
         },
-        error: () => {
-          this.error = 'No se pudo guardar el borrador.';
-          this.toast.error('No se pudo guardar el borrador.');
+        error: (err) => {
+          if (
+            manejarErrorGuardadoConBorradorLocal(
+              this.borradorLocal,
+              this.toast,
+              'checklist-era',
+              this.unidad,
+              this.payloadBorradorLocal(),
+              err,
+              {
+                mensajeError: 'No se pudo guardar el borrador.',
+                syncRequest: { kind: 'checklist-era', unidad: this.unidad, body: syncBody },
+                onGuardadoLocal: () => {
+                  this.controlEdicion.marcarLimpio();
+                },
+              },
+            )
+          ) {
+            this.error = null;
+          } else {
+            this.error = 'No se pudo guardar el borrador.';
+          }
           this.savingBorrador = false;
         },
       });

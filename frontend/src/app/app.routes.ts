@@ -2,7 +2,9 @@ import { Routes } from '@angular/router';
 import { authGuard } from './guards/auth.guard';
 import { adminGuard } from './guards/admin.guard';
 import { gestionUsuariosGuard } from './guards/gestion-usuarios.guard';
+import { catalogoEmergenciasGuard } from './guards/catalogo-emergencias.guard';
 import { guestGuard } from './guards/guest.guard';
+import { edicionPendienteGuard } from './guards/edicion-pendiente.guard';
 import {
   loadBolsoTraumaComponent,
   loadBolsoTraumaRegistroComponent,
@@ -13,6 +15,7 @@ import {
   loadChecklistEraComponent,
   loadChecklistSelectorComponent,
   loadChecklistUnidadComponent,
+  loadCatalogoTiposEmergenciaComponent,
   loadConfiguracionesComponent,
   loadDashboardComponent,
   loadLoginComponent,
@@ -25,6 +28,12 @@ import {
   loadPasswordForgotComponent,
   loadPasswordResetComponent,
   loadUsuariosComponent,
+  loadAuditoriaShellComponent,
+  loadAuditoriaDashboardComponent,
+  loadAuditoriaChecklistsComponent,
+  loadAuditoriaUsuariosComponent,
+  loadAuditoriaLogComponent,
+  loadAuditoriaDatosSensiblesComponent,
   rutaPlaceholder,
 } from './routing/lazy-routes';
 
@@ -55,48 +64,64 @@ export const routes: Routes = [
     canActivate: [authGuard],
     loadComponent: loadMainLayoutComponent,
     children: [
-      { path: '', title: 'Estadísticas · SIDEP', loadComponent: loadDashboardComponent },
+      { path: '', title: 'Estadísticas · SIDEP', loadComponent: loadDashboardComponent, data: { preloadPriority: 0 } },
       {
         path: 'partes/nuevo',
         title: 'Nuevo parte · SIDEP',
+        canDeactivate: [edicionPendienteGuard],
         loadComponent: loadParteNuevoComponent,
       },
       {
         path: 'partes/:id',
         title: 'Detalle de parte · SIDEP',
+        canDeactivate: [edicionPendienteGuard],
         loadComponent: loadParteDetalleComponent,
       },
       {
         path: 'partes',
         title: 'Partes de emergencia · SIDEP',
         loadComponent: loadPartesListaComponent,
+        data: { preloadPriority: 0 },
+      },
+      {
+        path: 'catalogo-emergencias',
+        canActivate: [catalogoEmergenciasGuard],
+        canDeactivate: [edicionPendienteGuard],
+        title: 'Tipos de emergencia · SIDEP',
+        loadComponent: loadCatalogoTiposEmergenciaComponent,
       },
       {
         path: 'carros/:id',
         title: 'Detalle carro · SIDEP',
+        canDeactivate: [edicionPendienteGuard],
         loadComponent: loadCarrosPageComponent,
       },
       {
         path: 'carros',
         title: 'Carros · SIDEP',
         loadComponent: loadCarrosPageComponent,
+        data: { preloadPriority: 1 },
       },
       { path: 'inventarios/bodega', ...rutaPlaceholder('Inventarios — Bodega') },
       { path: 'inventarios', ...rutaPlaceholder('Inventarios') },
       {
         path: 'checklist-era',
         title: 'Checklist ERA · SIDEP',
+        canDeactivate: [edicionPendienteGuard],
         loadComponent: loadChecklistEraComponent,
+        data: { preloadPriority: 2 },
       },
       {
         path: 'checklist/:unidad',
         title: 'Checklist por unidad · SIDEP',
+        canDeactivate: [edicionPendienteGuard],
         loadComponent: loadChecklistUnidadComponent,
       },
       {
         path: 'checklist',
         title: 'Checklist · SIDEP',
         loadComponent: loadChecklistSelectorComponent,
+        data: { preloadPriority: 1 },
       },
       {
         path: 'bolso-trauma',
@@ -106,10 +131,12 @@ export const routes: Routes = [
             path: '',
             title: 'Bolso de trauma · SIDEP',
             loadComponent: loadBolsoTraumaComponent,
+            data: { preloadPriority: 2 },
           },
           {
             path: ':unidad',
             title: 'Registro bolso de trauma · SIDEP',
+            canDeactivate: [edicionPendienteGuard],
             loadComponent: loadBolsoTraumaRegistroComponent,
           },
         ],
@@ -117,18 +144,54 @@ export const routes: Routes = [
       {
         path: 'usuarios',
         canActivate: [gestionUsuariosGuard],
+        canDeactivate: [edicionPendienteGuard],
         title: 'Usuarios · SIDEP',
         loadComponent: loadUsuariosComponent,
       },
       {
         path: 'configuraciones',
         canActivate: [adminGuard],
+        canDeactivate: [edicionPendienteGuard],
         title: 'Configuraciones · SIDEP',
         loadComponent: loadConfiguracionesComponent,
       },
       {
+        path: 'auditoria',
+        canActivate: [adminGuard],
+        loadComponent: loadAuditoriaShellComponent,
+        children: [
+          { path: '', redirectTo: 'dashboard', pathMatch: 'full' },
+          {
+            path: 'dashboard',
+            title: 'Auditoría · Panel · SIDEP',
+            loadComponent: loadAuditoriaDashboardComponent,
+          },
+          {
+            path: 'checklists',
+            title: 'Auditoría · Checklists · SIDEP',
+            loadComponent: loadAuditoriaChecklistsComponent,
+          },
+          {
+            path: 'usuarios',
+            title: 'Auditoría · Usuarios · SIDEP',
+            loadComponent: loadAuditoriaUsuariosComponent,
+          },
+          {
+            path: 'log',
+            title: 'Auditoría · Trazabilidad · SIDEP',
+            loadComponent: loadAuditoriaLogComponent,
+          },
+          {
+            path: 'datos-sensibles',
+            title: 'Auditoría · Datos sensibles · SIDEP',
+            loadComponent: loadAuditoriaDatosSensiblesComponent,
+          },
+        ],
+      },
+      {
         path: 'perfil',
         title: 'Mi perfil · SIDEP',
+        canDeactivate: [edicionPendienteGuard],
         loadComponent: loadMiPerfilComponent,
       },
       {
@@ -144,12 +207,15 @@ export const routes: Routes = [
       {
         path: 'licencias-medicas',
         title: 'Licencias · SIDEP',
+        canDeactivate: [edicionPendienteGuard],
         loadComponent: loadLicenciasPageComponent,
+        data: { preloadPriority: 2 },
       },
       {
         path: 'analitica-operacional',
         title: 'Analítica operacional · SIDEP',
         loadComponent: loadAnaliticaPageComponent,
+        data: { preloadPriority: 2 },
       },
     ],
   },

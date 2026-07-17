@@ -5,44 +5,55 @@
   "main": "index.js",
   "scripts": {
     "dev": "nodemon --exec ts-node index.ts",
-    "build": "tsc",
-    "start": "node dist/index.js",
-    "prisma:generate": "prisma generate",
-    "prisma:migrate": "prisma migrate deploy",
-    "db:seed": "prisma db seed",
-    "db:fix-cargos-teniente": "ts-node prisma/scripts/normalizarTenienteCuarto.ts"
-  },
-  "prisma": {
-    "seed": "ts-node prisma/seed.ts"
+    "build": "tsc --noEmit",
+    "test": "vitest run",
+    "prisma:generate": "node -r dotenv/config node_modules/prisma/build/index.js generate",
+    "prisma:migrate": "node -r dotenv/config node_modules/prisma/build/index.js migrate dev",
+    "prisma:migrate:deploy": "node -r dotenv/config node_modules/prisma/build/index.js migrate deploy",
+    "retencion": "ts-node -r dotenv/config scripts/retencion-datos.ts",
+    "exportar-anual": "ts-node -r dotenv/config scripts/exportar-archivo-anual.ts",
+    "backfill-edad": "ts-node -r dotenv/config scripts/backfill-edad-pacientes.ts",
+    "seed:demo": "ts-node -r dotenv/config scripts/seed-demo-usuario.ts"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "@prisma/adapter-pg": "^7.7.0",
-    "@prisma/client": "^7.8.0",
+    "@prisma/client": "^5.22.0",
     "bcryptjs": "^3.0.3",
-    "compression": "^1.8.1",
+    "cloudinary": "^1.41.3",
     "cors": "^2.8.6",
     "dotenv": "^17.4.1",
+    "exceljs": "^4.4.0",
     "express": "^5.2.1",
+    "express-rate-limit": "^8.5.2",
+    "helmet": "^8.2.0",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.1.1",
-    "nodemailer": "^8.0.5",
-    "pg": "^8.20.0"
+    "multer-storage-cloudinary": "^4.0.0",
+    "nodemailer": "^9.0.3",
+    "uuid": "^14.0.0",
+    "zod": "^4.4.3"
   },
   "devDependencies": {
-    "@types/compression": "^1.7.5",
+    "@types/bcryptjs": "^2.4.6",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/jsonwebtoken": "^9.0.10",
     "@types/multer": "^2.1.0",
     "@types/node": "^25.5.2",
-    "@types/nodemailer": "^8.0.0",
-    "@types/pg": "^8.20.0",
+    "@types/nodemailer": "^8.0.1",
+    "@types/supertest": "^6.0.3",
+    "@types/uuid": "^10.0.0",
     "nodemon": "^3.1.14",
-    "prisma": "^7.8.0",
+    "prisma": "^5.22.0",
+    "supertest": "^7.2.2",
     "ts-node": "^10.9.2",
-    "typescript": "^6.0.2"
+    "typescript": "^6.0.2",
+    "vitest": "^3.2.7"
+  },
+  "prisma": {
+    "schema": "SRC/prisma/schema.prisma",
+    "seed": "ts-node SRC/prisma/seed.ts"
   }
 }

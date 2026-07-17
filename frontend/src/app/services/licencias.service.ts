@@ -45,7 +45,7 @@ export class LicenciasService {
   }
 
   editar(
-    id: number,
+    id: string,
     payload: Partial<{ fechaInicio: string; fechaTermino: string; motivo: string; archivoUrl: string | null }>,
   ): Observable<LicenciaMedicaDto> {
     return this.http.patch<LicenciaMedicaDto>(`/api/licencias/${id}`, payload);
@@ -60,13 +60,15 @@ export class LicenciasService {
   }
 
   cambiarEstado(
-    id: number,
+    id: string,
     estado: LicenciaEstado,
-    observacionResolucion?: string,
+    observacionResolucion: string,
+    fechaResolucion: string,
   ): Observable<LicenciaMedicaDto> {
     return this.http.patch<LicenciaMedicaDto>(`/api/licencias/${id}/estado`, {
       estado,
-      observacionResolucion: observacionResolucion?.trim() || null,
+      observacionResolucion: observacionResolucion.trim(),
+      fechaResolucion: fechaResolucion.trim(),
     });
   }
 

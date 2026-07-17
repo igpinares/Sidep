@@ -6,6 +6,7 @@
  * - **No duplicar**: reutilizar estos loaders desde rutas; no importar componentes de página en el bundle raíz.
  */
 
+
 export const loadLoginComponent = () =>
   import('../pages/login/login.component').then((m) => m.LoginComponent);
 
@@ -59,6 +60,11 @@ export const loadUsuariosComponent = () =>
 export const loadConfiguracionesComponent = () =>
   import('../pages/configuraciones/configuraciones.component').then((m) => m.ConfiguracionesComponent);
 
+export const loadCatalogoTiposEmergenciaComponent = () =>
+  import('../pages/catalogo-tipos-emergencia/catalogo-tipos-emergencia.component').then(
+    (m) => m.CatalogoTiposEmergenciaComponent,
+  );
+
 export const loadCambiarPasswordInicialComponent = () =>
   import('../pages/auth/cambiar-password-inicial.component').then((m) => m.CambiarPasswordInicialComponent);
 
@@ -70,6 +76,26 @@ export const loadAnaliticaPageComponent = () =>
 
 export const loadMiPerfilComponent = () =>
   import('../pages/perfil/mi-perfil.component').then((m) => m.MiPerfilComponent);
+
+export const loadAuditoriaShellComponent = () =>
+  import('../pages/auditoria/auditoria-shell.component').then((m) => m.AuditoriaShellComponent);
+
+export const loadAuditoriaDashboardComponent = () =>
+  import('../pages/auditoria/auditoria-dashboard.component').then((m) => m.AuditoriaDashboardComponent);
+
+export const loadAuditoriaChecklistsComponent = () =>
+  import('../pages/auditoria/auditoria-checklists.component').then((m) => m.AuditoriaChecklistsComponent);
+
+export const loadAuditoriaUsuariosComponent = () =>
+  import('../pages/auditoria/auditoria-usuarios.component').then((m) => m.AuditoriaUsuariosComponent);
+
+export const loadAuditoriaLogComponent = () =>
+  import('../pages/auditoria/auditoria-log.component').then((m) => m.AuditoriaLogComponent);
+
+export const loadAuditoriaDatosSensiblesComponent = () =>
+  import('../pages/auditoria/auditoria-datos-sensibles.component').then(
+    (m) => m.AuditoriaDatosSensiblesComponent,
+  );
 
 /** Pantallas “próximamente” reutilizables. */
 export function rutaPlaceholder(title: string) {
