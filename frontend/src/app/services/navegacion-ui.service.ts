@@ -23,13 +23,10 @@ export class NavegacionUiService {
     this.cargada.set(false);
   }
 
-  refrescar(force = false): void {
+  refrescar(): void {
     const u = this.auth.usuarioActual;
     if (!u) {
       this.limpiar();
-      return;
-    }
-    if (this.cargada() && !force) {
       return;
     }
     this.http.get<{ paths: string[] }>('/api/auth/mi-navegacion').subscribe({

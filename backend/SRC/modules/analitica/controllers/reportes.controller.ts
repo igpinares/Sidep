@@ -31,6 +31,5 @@ export const getDashboard = asyncHandler(async (req: Request, res: Response) => 
   const carroIdRaw = req.query.carroId as string | undefined;
   const carroId = carroIdRaw?.trim() || undefined;
   const data = await getDashboardResumen(anio, clave, carroId);
-  res.set('Cache-Control', 'private, max-age=60');
   res.status(200).json(data);
 });

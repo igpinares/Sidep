@@ -19,11 +19,6 @@ export interface PartesMetricasResp {
   enMesActual: number;
 }
 
-export interface ParteMuestraAsistencia {
-  id: string;
-  metadata?: { asistencia?: { asistenciaTotal?: string } };
-}
-
 @Injectable({ providedIn: 'root' })
 export class PartesService {
   private readonly http = inject(HttpClient);
@@ -47,14 +42,6 @@ export class PartesService {
 
   metricas(): Observable<PartesMetricasResp> {
     return this.http.get<PartesMetricasResp>(apiUrl('operaciones', 'partes', 'metricas'));
-  }
-
-  muestraAsistencia(excluirId: string, limite = 30): Observable<ParteMuestraAsistencia[]> {
-    const params = new HttpParams().set('excluir', excluirId).set('limite', String(limite));
-    return this.http.get<ParteMuestraAsistencia[]>(
-      apiUrl('operaciones', 'partes', 'muestra-asistencia'),
-      { params },
-    );
   }
 
   obtener(id: string): Observable<ParteEmergenciaDTO> {

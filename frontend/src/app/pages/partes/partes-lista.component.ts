@@ -119,15 +119,6 @@ export class PartesListaComponent implements OnInit {
     this.actualizarErroresFecha();
     this.lastQuerySig = this.firmaQueriesDesdeEstado();
 
-    // Pintar tabla lo antes posible; carros (filtro) en paralelo sin bloquear.
-    this.carrosApi.listar().pipe(catchError(() => of([] as CarroDto[]))).subscribe({
-      next: (carros) => {
-        this.carrosLista = (carros || [])
-          .slice()
-          .sort((a, b) => a.nomenclatura.localeCompare(b.nomenclatura, 'es'));
-      },
-    });
-
     forkJoin({
       metricas: this.partesApi.metricas().pipe(
         catchError(() =>
@@ -153,9 +144,11 @@ export class PartesListaComponent implements OnInit {
           } satisfies PartesPaginaResp),
         ),
       ),
+      carros: this.carrosApi.listar().pipe(catchError(() => of([] as CarroDto[]))),
     }).subscribe({
-      next: ({ metricas, pagina }) => {
+      next: ({ metricas, pagina, carros }: any) => {
         this.metricas = metricas;
+        this.carrosLista = (carros || []).slice().sort((a: any, b: any) => a.nomenclatura.localeCompare(b.nomenclatura, 'es'));
         this.aplicarRespuestaPagina(pagina);
         this.loading = false;
         this.error = null;

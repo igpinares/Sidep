@@ -6,224 +6,358 @@ datasource db {
   provider = "postgresql"
 }
 
-// MÓDULO DE USUARIOS Y ROLES
-model Usuario {
-  id               Int                @id @default(autoincrement())
-  rut              String             @unique
-  /// Nombre completo para compatibilidad (se sincroniza con nombres + apellidos).
-  nombre           String
-  nombres                  String?
-  apellidoPaterno          String?
-  apellidoMaterno          String?
-  nacionalidad             String?
-  grupoSanguineo           String?
-  direccion                String?  @db.Text
-  region                   String?
-  comuna                   String?
-  actividad                String?
-  fechaNacimiento          DateTime?
-  fechaIngreso             DateTime?
-  /// ACTIVO, HONORARIO, CUARTELERO, CANJE, CONFEDERADO, INSIGNE
-  tipoVoluntario           String?
-  cuerpoBombero            String?
-  compania                 String?
-  /// VIGENTE | INACTIVO (sincronizado con `activo` al guardar)
-  estadoVoluntario         String?  @default("VIGENTE")
-  /// Cargo institucional (código: DIRECTOR_COMPANIA, etc.)
-  cargoOficialidad         String?
-  observacionesRegistro    String?  @db.Text
-  /// Firma PNG/JPEG en base64 (data URL) para PDFs
-  firmaImagen              String?  @db.Text
-  /// Foto de carnet: ruta `/assets/perfiles/…` o imagen en data URL (JPEG/PNG)
-  fotoPerfil               String?  @db.Text
-  createdAt                DateTime @default(now())
-  updatedAt                DateTime @updatedAt
+// ==========================================
+// --- 1. CATÁLOGOS (MAESTROS) ---
+// ==========================================
 
-  rol              String             // Ej: CAPITAN, TENIENTE, CUARTELERO
-  email            String?            @unique
-  telefono         String?
-  activo           Boolean            @default(true)
-  /// Tras alta con contraseña provisional, el usuario debe cambiarla en el primer acceso.
-  requiereCambioPassword Boolean      @default(false)
-  password         String
-  partesObac       ParteEmergencia[]  @relation("ObacRelation")
-  checklists       ChecklistCarro[]
-  licenciasMedicas            LicenciaMedica[] @relation("LicenciaSolicitante")
-  licenciasResueltas          LicenciaMedica[] @relation("LicenciaResueltaPor")
-  actividades      ActividadUsuario[]
-  passwordResets   PasswordResetToken[]
+model CatalogoClaveEmergencia {
+  id      Int               @id @default(autoincrement())
+  codigo  String            @unique
+  nombre  String
+  partes  ParteEmergencia[]
+
+  @@map("catalogo_claves_emergencia")
 }
 
 model RolUsuario {
-  id               Int      @id @default(autoincrement())
-  nombre           String   @unique
-  activo           Boolean  @default(true)
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  id        Int       @id @default(autoincrement())
+  nombre    String    @unique
+  activo    Boolean   @default(true)
+  usuarios  Usuario[]
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+
+  @@map("roles_usuario")
 }
 
-// MÓDULO DE EMERGENCIAS (PARTES)
+model CatalogoEstadoParte {
+  id          Int               @id @default(autoincrement())
+  codigo      String            @unique
+  nombre      String
+  descripcion String?
+  activo      Boolean           @default(true)
+  partes      ParteEmergencia[]
+
+  @@map("catalogo_estado_parte")
+}
+
+model CatalogoTriage {
+  id        Int                  @id @default(autoincrement())
+  codigo    String               @unique
+  nombre    String
+  activo    Boolean              @default(true)
+  pacientes PacienteEmergencia[]
+
+  @@map("catalogo_triage")
+}
+
+model CatalogoGrupoSanguineo {
+  id       Int       @id @default(autoincrement())
+  codigo   String    @unique
+  nombre   String
+  activo   Boolean   @default(true)
+  usuarios Usuario[]
+
+  @@map("catalogo_grupo_sanguineo")
+}
+
+model CatalogoEstadoVoluntario {
+  id       Int       @id @default(autoincrement())
+  codigo   String    @unique
+  nombre   String
+  activo   Boolean   @default(true)
+  usuarios Usuario[]
+
+  @@map("catalogo_estado_voluntario")
+}
+
+model CatalogoCargoOficialidad {
+  id       Int       @id @default(autoincrement())
+  codigo   String    @unique
+  nombre   String
+  activo   Boolean   @default(true)
+  usuarios Usuario[]
+
+  @@map("catalogo_cargo_oficialidad")
+}
+
+model CatalogoTipoVoluntario {
+  id       Int       @id @default(autoincrement())
+  codigo   String    @unique
+  nombre   String
+  activo   Boolean   @default(true)
+  usuarios Usuario[]
+
+  @@map("catalogo_tipo_voluntario")
+}
+
+model CatalogoEstadoLicencia {
+  id          Int              @id @default(autoincrement())
+  codigo      String           @unique
+  nombre      String
+  descripcion String?
+  activo      Boolean          @default(true)
+  licencias   LicenciaMedica[]
+
+  @@map("catalogo_estado_licencia")
+}
+
+model CatalogoMaterial {
+  id                         Int                          @id @default(autoincrement())
+  codigo                     String                       @unique
+  nombre                     String
+  categoria                  String?
+  unidad                     String?
+  activo                     Boolean                      @default(true)
+  createdAt                  DateTime                     @default(now()) @map("created_at")
+  updatedAt                  DateTime                     @updatedAt @map("updated_at")
+  materialesPorCarro         MaterialPorCarro[]
+  checklistMaterialResultados ChecklistMaterialResultado[]
+
+  @@map("catalogo_material")
+}
+
+// ==========================================
+// --- 2. NÚCLEO DEL SISTEMA ---
+// ==========================================
+
+model Usuario {
+  id                     Int                  @id @default(autoincrement())
+  rut                    String               @unique
+  nombre                 String
+  password               String
+  email                  String?              @unique
+  telefono               String?
+  activo                 Boolean              @default(true)
+  
+  rolId                  Int                  @map("rol_id")
+  rol                    RolUsuario           @relation(fields: [rolId], references: [id])
+  
+  grupoSanguineoId       Int?                 @map("grupo_sanguineo_id")
+  grupoSanguineo         CatalogoGrupoSanguineo? @relation(fields: [grupoSanguineoId], references: [id])
+
+  estadoVoluntarioId     Int?                 @map("estado_voluntario_id")
+  estadoVoluntario       CatalogoEstadoVoluntario? @relation(fields: [estadoVoluntarioId], references: [id])
+
+  cargoOficialidadId     Int?                 @map("cargo_oficialidad_id")
+  cargoOficialidad       CatalogoCargoOficialidad? @relation(fields: [cargoOficialidadId], references: [id])
+
+  tipoVoluntarioId       Int?                 @map("tipo_voluntario_id")
+  tipoVoluntario         CatalogoTipoVoluntario? @relation(fields: [tipoVoluntarioId], references: [id])
+
+  nombres                String?
+  apellidoPaterno        String?              @map("apellido_paterno")
+  apellidoMaterno        String?              @map("apellido_materno")
+  requiereCambioPassword Boolean              @default(false) @map("requiere_cambio_password")
+  fotoPerfil             String?              @map("foto_perfil")
+  autorizadoConducir     Boolean              @default(false) @map("autorizado_conducir")
+  createdAt              DateTime             @default(now()) @map("created_at")
+  updatedAt              DateTime             @updatedAt @map("updated_at")
+  
+  actividades            ActividadUsuario[]
+  checklists             ChecklistCarro[]
+  licenciasResueltas     LicenciaMedica[]     @relation("LicenciaMedica_resuelto")
+  licenciasPropias       LicenciaMedica[]     @relation("LicenciaMedica_usuario")
+  partesObac             ParteEmergencia[]
+  asistencias            Asistencia[]
+  passwordResetTokens    PasswordResetToken[]
+
+  @@map("usuarios")
+}
+
 model ParteEmergencia {
-  id               Int                  @id @default(autoincrement())
-  correlativo      String               @unique // Ej: "2026-001"
-  claveEmergencia  String               // Ej: "10-0"
-  direccion        String
-  fecha            DateTime             @default(now())
-  estado           String               @default("PENDIENTE")
-  /// JSON: descripción, trabajo realizado, vehículos civiles, apoyo externo, observaciones, conductores por unidad, etc.
-  metadata         Json?
-  obacId           Int
-  obac             Usuario              @relation("ObacRelation", fields: [obacId], references: [id])
-  unidades         UnidadEnEmergencia[]
-  pacientes        PacienteEmergencia[]
+  id                 Int                  @id @default(autoincrement())
+  correlativo        String               @unique
+  direccion          String
+  fecha              DateTime             @default(now())
+  
+  estadoId           Int                  @map("estado_id")
+  estado             CatalogoEstadoParte  @relation(fields: [estadoId], references: [id])
+  
+  claveId            Int                  @map("clave_id")
+  clave              CatalogoClaveEmergencia @relation(fields: [claveId], references: [id])
+
+  obacId             Int                  @map("obac_id")
+  obac               Usuario              @relation(fields: [obacId], references: [id])
+  
+  metadata           Json?
+  pacientes          PacienteEmergencia[]
+  unidades           UnidadEnEmergencia[]
+  asistencias        Asistencia[]
 
   @@index([fecha(sort: Desc)])
-  @@index([claveEmergencia, fecha(sort: Desc)])
-}
-
-model UnidadEnEmergencia {
-  id               Int              @id @default(autoincrement())
-  parteId          Int
-  carroId          Int
-  /// Compatibilidad: primera/última hora de línea; preferir hora6_0 / hora6_10.
-  horaSalida       String
-  horaLlegada      String
-  /// Horarios código 6-x por unidad (reloj HH:mm).
-  hora6_0          String           @default("00:00")
-  hora6_3          String           @default("00:00")
-  hora6_9          String           @default("00:00")
-  hora6_10         String           @default("00:00")
-  kmSalida         Int
-  kmLlegada        Int
-  parte            ParteEmergencia  @relation(fields: [parteId], references: [id])
-  carro            Carro            @relation(fields: [carroId], references: [id])
+  @@map("partes_emergencia")
 }
 
 model PacienteEmergencia {
-  id               Int              @id @default(autoincrement())
-  parteId          Int
-  nombre           String
-  triage           String           // ROJO, AMARILLO, VERDE, NEGRO
-  edad             Int?
-  rut              String?
-  parte            ParteEmergencia  @relation(fields: [parteId], references: [id])
+  id              Int             @id @default(autoincrement())
+  parteId         Int             @map("parte_id")
+  nombre          String
+  
+  triageId        Int             @map("triage_id")
+  triage          CatalogoTriage  @relation(fields: [triageId], references: [id])
+  
+  parteEmergencia ParteEmergencia @relation(fields: [parteId], references: [id])
+
+  @@map("pacientes_emergencia")
 }
 
-// MÓDULO LOGÍSTICO (CARROS)
+model Asistencia {
+  id               Int             @id @default(autoincrement())
+  parteId          Int             @map("parte_id")
+  usuarioId        Int             @map("usuario_id")
+  rolEnEmergencia  String?         @map("rol_en_emergencia")
+  estado           String?         
+  horaLlegada      String?         @map("hora_llegada")
+  horaSalida       String?         @map("hora_salida")
+  createdAt        DateTime        @default(now()) @map("created_at")
+
+  parteEmergencia  ParteEmergencia @relation(fields: [parteId], references: [id])
+  usuario          Usuario         @relation(fields: [usuarioId], references: [id])
+
+  @@map("asistencia")
+}
+
+// ==========================================
+// --- 3. LOGÍSTICA Y UNIDADES ---
+// ==========================================
+
 model Carro {
-  id                             Int                       @id @default(autoincrement())
-  nomenclatura                   String                    @unique // Ej: "B-1"
-  patente                        String                    @unique
-  estadoOperativo                Boolean                   @default(true)
-  nombre                         String?
-  tipo                           String?
-  marca                          String?
-  anioFabricacion                Int?
-  capacidadAgua                  String?
-  imagenUrl                      String?
-  kilometraje                    Int?
-  ultimoMantenimiento            DateTime?
-  proximoMantenimiento           DateTime?
-  descripcionUltimoMantenimiento String?                   @db.Text
-  proximaRevisionTecnica         DateTime?
-  ultimaRevisionBombaAgua        DateTime?
-  ultimoInspector                String?
-  firmaUltimoInspector           String?                   @db.Text
-  fechaUltimaInspeccion          DateTime?
-  ultimoConductor                String?
-  conductorAsignado              String?
-  motor                          String?
-  transmision                    String?
-  combustible                    String?
-  presionBomba                   String?
-  capacidadTanqueCombustible     String?
-  checklists                     ChecklistCarro[]
-  emergencias                    UnidadEnEmergencia[]
-  historialRegistros             CarroRegistroHistorial[]
+  id                 Int                      @id @default(autoincrement())
+  nomenclatura       String                   @unique
+  patente            String                   @unique
+  estadoOperativo    Boolean                  @default(true) @map("estado_operativo")
+  kilometraje        Int?
+  capacidadAgua      String?                  @map("capacidad_agua")
+  
+  historiales        CarroRegistroHistorial[]
+  checklists         ChecklistCarro[]
+  emergencias        UnidadEnEmergencia[]
+  materialesInstalados MaterialPorCarro[]
+
+  @@map("carros")
 }
 
-/// Snapshot al guardar el registro de mantención / inspección (auditoría).
-model CarroRegistroHistorial {
-  id                             Int      @id @default(autoincrement())
-  carroId                        Int
-  creadoEn                       DateTime @default(now())
-  ultimoMantenimiento            DateTime?
-  proximoMantenimiento           DateTime?
-  proximaRevisionTecnica         DateTime?
-  ultimaRevisionBombaAgua        DateTime?
-  descripcionUltimoMantenimiento String?  @db.Text
-  ultimoInspector                String?
-  firmaUltimoInspector           String?  @db.Text
-  fechaUltimaInspeccion          DateTime?
-  ultimoConductor                String?
-  carro                          Carro    @relation(fields: [carroId], references: [id], onDelete: Cascade)
+model UnidadEnEmergencia {
+  id              Int             @id @default(autoincrement())
+  parteId         Int             @map("parte_id")
+  carroId         Int             @map("carro_id")
+  horaSalida      String          @map("hora_salida")
+  horaLlegada     String          @map("hora_llegada")
+  kmSalida        Int             @map("km_salida")
+  kmLlegada       Int             @map("km_llegada")
+  
+  hora6_0         String          @default("00:00") @map("hora_6_0")
+  hora6_10        String          @default("00:00") @map("hora_6_10")
+  
+  carro           Carro           @relation(fields: [carroId], references: [id])
+  parteEmergencia ParteEmergencia @relation(fields: [parteId], references: [id])
 
-  @@index([carroId])
+  @@map("unidades_en_emergencia")
+}
+
+model MaterialPorCarro {
+  id               Int              @id @default(autoincrement())
+  carroId          Int              @map("carro_id")
+  materialId       Int              @map("material_id")
+  cantidadObjetivo Int              @map("cantidad_objetivo")
+  ubicacion        String?
+  activo           Boolean          @default(true)
+
+  carro            Carro            @relation(fields: [carroId], references: [id])
+  material         CatalogoMaterial @relation(fields: [materialId], references: [id])
+
+  @@map("material_por_carro")
 }
 
 model ChecklistCarro {
-  id               Int                @id @default(autoincrement())
-  carroId          Int
-  cuarteleroId     Int
-  fecha            DateTime           @default(now())
-  tipo             String             @default("UNIDAD") // UNIDAD | ERA
-  inspector        String?
-  grupoGuardia     String?
-  firmaOficial     String?
-  firmaInspector   String?
-  observaciones    String?
-  totalItems       Int?
-  itemsOk          Int?
-  detalle          Json?
-  carro            Carro              @relation(fields: [carroId], references: [id])
-  cuartelero       Usuario            @relation(fields: [cuarteleroId], references: [id])
+  id           Int      @id @default(autoincrement())
+  carroId      Int      @map("carro_id")
+  cuarteleroId Int      @map("cuartelero_id")
+  fecha        DateTime @default(now())
+  
+  carro        Carro    @relation(fields: [carroId], references: [id])
+  cuartelero   Usuario  @relation(fields: [cuarteleroId], references: [id])
+  resultados   ChecklistMaterialResultado[]
+
+  @@map("checklists_carro")
 }
 
-model ConfiguracionSistema {
-  id               Int       @id @default(autoincrement())
-  clave            String    @unique
-  valor            Json
-  updatedAt        DateTime  @updatedAt
+model ChecklistMaterialResultado {
+  id                 Int              @id @default(autoincrement())
+  checklistId        Int              @map("checklist_id")
+  materialId         Int              @map("material_id")
+  cantidadEncontrada Int              @map("cantidad_encontrada")
+  estadoItem         String?          @map("estado_item")
+  observacion        String?
+
+  checklist          ChecklistCarro   @relation(fields: [checklistId], references: [id])
+  material           CatalogoMaterial @relation(fields: [materialId], references: [id])
+
+  @@map("checklist_material_resultado")
 }
 
-model ActividadUsuario {
-  id               Int      @id @default(autoincrement())
-  usuarioId        Int?
-  accion           String
-  modulo           String
-  referencia       String?
-  detalle          Json?
-  fecha            DateTime @default(now())
-  usuario          Usuario? @relation(fields: [usuarioId], references: [id])
+model CarroRegistroHistorial {
+  id        Int      @id @default(autoincrement())
+  carroId   Int      @map("carro_id")
+  creadoEn  DateTime @default(now()) @map("creado_en")
+  carro     Carro    @relation(fields: [carroId], references: [id], onDelete: Cascade)
+
+  @@map("carro_registro_historial")
 }
 
-model PasswordResetToken {
-  id               Int      @id @default(autoincrement())
-  usuarioId        Int
-  token            String   @unique
-  expiresAt        DateTime
-  usedAt           DateTime?
-  createdAt        DateTime @default(now())
-  usuario          Usuario  @relation(fields: [usuarioId], references: [id])
-}
+// ==========================================
+// --- 4. RRHH Y LICENCIAS ---
+// ==========================================
 
 model LicenciaMedica {
   id                    Int      @id @default(autoincrement())
-  usuarioId             Int
-  fechaInicio           DateTime
-  fechaTermino          DateTime
-  motivo                String   @db.Text
-  archivoUrl            String?  @db.Text
-  estado                String   @default("PENDIENTE")
-  observacionResolucion String?  @db.Text
-  resueltoPorId         Int?
-  resueltoEn            DateTime?
-  createdAt             DateTime @default(now())
-  updatedAt             DateTime @updatedAt
+  usuarioId             Int      @map("usuario_id")
+  fechaInicio           DateTime @map("fecha_inicio")
+  fechaTermino          DateTime @map("fecha_termino")
+  motivo                String
+  
+  estadoId              Int      @map("estado_id")
+  estado                CatalogoEstadoLicencia @relation(fields: [estadoId], references: [id])
 
-  usuario    Usuario @relation("LicenciaSolicitante", fields: [usuarioId], references: [id], onDelete: Cascade)
-  resueltoPor Usuario? @relation("LicenciaResueltaPor", fields: [resueltoPorId], references: [id], onDelete: SetNull)
+  resueltoPorId         Int?     @map("resuelto_por_id")
+  
+  resueltoPor           Usuario? @relation("LicenciaMedica_resuelto", fields: [resueltoPorId], references: [id])
+  usuario               Usuario  @relation("LicenciaMedica_usuario", fields: [usuarioId], references: [id], onDelete: Cascade)
 
-  @@index([usuarioId, fechaInicio, fechaTermino])
-  @@index([estado, fechaInicio, fechaTermino])
+  @@map("licencias_medicas")
+}
+
+// ==========================================
+// --- 5. SISTEMA Y AUDITORÍA ---
+// ==========================================
+
+model ActividadUsuario {
+  id         Int      @id @default(autoincrement())
+  usuarioId  Int?     @map("usuario_id")
+  accion     String
+  modulo     String
+  fecha      DateTime @default(now())
+  usuario    Usuario? @relation(fields: [usuarioId], references: [id])
+
+  @@map("actividades_usuario")
+}
+
+model PasswordResetToken {
+  id        Int      @id @default(autoincrement())
+  usuarioId Int      @map("usuario_id")
+  token     String   @unique
+  expiresAt DateTime @map("expires_at")
+  usuario   Usuario  @relation(fields: [usuarioId], references: [id])
+
+  @@map("password_reset_tokens")
+}
+
+model ConfiguracionSistema {
+  id        Int      @id @default(autoincrement())
+  clave     String   @unique
+  valor     Json
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("configuracion_sistema")
 }

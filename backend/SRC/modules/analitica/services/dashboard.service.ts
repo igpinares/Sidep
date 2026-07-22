@@ -1,5 +1,4 @@
 import prisma from '../../../prisma';
-import { Prisma } from '@prisma/client';
 import { parteWhereNoAnulado } from '../../operaciones/partes-where';
 import {
   combinarSemaforos,
@@ -14,20 +13,6 @@ import {
   detalleEstadoOficialCarro,
   parsearUltimoCambioEstadoCarro,
 } from '../../../utils/carro-estado-auditoria.util';
-
-type ParteAnioRow = {
-  fechaEmergencia: Date;
-  metadata: string | null;
-  clave: { codigo: string } | null;
-};
-
-type ChecklistSemaforoRow = {
-  entidadId: string;
-  entidadTipo: string;
-  estado: string;
-  fechaRevision: Date;
-  respuestasJson: string;
-};
 
 function parseMetadataParte(raw: string | null | undefined): Record<string, unknown> | null {
   if (!raw) return null;
@@ -49,75 +34,6 @@ function claveCodigoParte(p: {
   return metaClave || p.clave?.codigo || 'SIN_CLAVE';
 }
 
-function agruparPorMes(partes: ParteAnioRow[]) {
-  const monthGroups: Record<string, number> = {};
-  for (const p of partes) {
-    const d = p.fechaEmergencia;
-    const period = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-    monthGroups[period] = (monthGroups[period] || 0) + 1;
-  }
-  return Object.entries(monthGroups)
-    .map(([periodo, cantidad]) => ({ periodo, cantidad }))
-    .sort((a, b) => a.periodo.localeCompare(b.periodo));
-}
-
-function agruparPorTipo(partes: ParteAnioRow[]) {
-  const typeGroups: Record<string, number> = {};
-  for (const p of partes) {
-    const code = claveCodigoParte(p);
-    typeGroups[code] = (typeGroups[code] || 0) + 1;
-  }
-  return Object.entries(typeGroups)
-    .map(([claveEmergencia, cantidad]) => ({ claveEmergencia, cantidad }))
-    .sort((a, b) => b.cantidad - a.cantidad || a.claveEmergencia.localeCompare(b.claveEmergencia));
-}
-
-function construirHeatmap(
-  partes: ParteAnioRow[],
-  inicioHeatmap: Date,
-  finHeatmap: Date,
-  semanas: number,
-) {
-  const conteoPorDia: Record<string, number> = {};
-  for (const p of partes) {
-    const fecha = p.fechaEmergencia;
-    if (fecha < inicioHeatmap || fecha > finHeatmap) continue;
-    const key = fecha.toISOString().slice(0, 10);
-    conteoPorDia[key] = (conteoPorDia[key] || 0) + 1;
-  }
-
-  const heatmapSemanas: number[][] = [];
-  for (let w = 0; w < semanas; w++) {
-    const semana: number[] = [];
-    for (let d = 0; d < 7; d++) {
-      const celda = new Date(inicioHeatmap);
-      celda.setDate(inicioHeatmap.getDate() + w * 7 + d);
-      const key = celda.toISOString().slice(0, 10);
-      semana.push(conteoPorDia[key] || 0);
-    }
-    heatmapSemanas.push(semana);
-  }
-  return heatmapSemanas;
-}
-
-async function obtenerUltimasEjecucionesChecklist(carroIds: string[]): Promise<ChecklistSemaforoRow[]> {
-  if (carroIds.length === 0) return [];
-
-  return prisma.$queryRaw<ChecklistSemaforoRow[]>`
-    SELECT DISTINCT ON (entidad_id, entidad_tipo)
-      entidad_id AS "entidadId",
-      entidad_tipo AS "entidadTipo",
-      estado,
-      fecha_revision AS "fechaRevision",
-      respuestas_json AS "respuestasJson"
-    FROM checklist_ejecucion
-    WHERE entidad_id IN (${Prisma.join(carroIds)})
-      AND entidad_tipo IN ('CARRO', 'UNIDAD', 'ERA', 'TRAUMA')
-      AND estado <> 'BORRADOR'
-    ORDER BY entidad_id, entidad_tipo, fecha_revision DESC
-  `;
-}
-
 export const getDashboardResumen = async (anioParam?: number, claveFilter?: string, carroIdFilter?: string) => {
   const anio = anioParam || new Date().getFullYear();
   const currentMonth = new Date().getMonth() + 1;
@@ -125,6 +41,7 @@ export const getDashboardResumen = async (anioParam?: number, claveFilter?: stri
   const inicioAnio = new Date(Date.UTC(anio, 0, 1, 0, 0, 0));
   const finAnio = new Date(Date.UTC(anio, 11, 31, 23, 59, 59, 999));
 
+  // Build filter criteria
   const whereClause = parteWhereNoAnulado({
     fechaEmergencia: { gte: inicioAnio, lte: finAnio },
   });
@@ -145,81 +62,24 @@ export const getDashboardResumen = async (anioParam?: number, claveFilter?: stri
     };
   }
 
-  const anioActual = new Date().getFullYear();
-  const mesReferencia = anio === anioActual ? currentMonth : 12;
-  const inicioMesFiltrado = new Date(Date.UTC(anio, mesReferencia - 1, 1, 0, 0, 0));
-  const finMesFiltrado = new Date(Date.UTC(anio, mesReferencia, 0, 23, 59, 59, 999));
-  const whereClauseMes = { ...whereClause, fechaEmergencia: { gte: inicioMesFiltrado, lte: finMesFiltrado } };
+  // 1. Total Emergencias
+  const totalEmergencias = await prisma.parteEmergencia.count({ where: whereClause });
 
+  // 2. Porcentaje resueltas (COMPLETADO; no usar estadoId numérico: PENDIENTE=2, COMPLETADO=3)
+  const totalResueltas = await prisma.parteEmergencia.count({
+    where: { ...whereClause, estado: { codigo: 'COMPLETADO' } },
+  });
+  const porcentajeResueltas = totalEmergencias > 0 ? Math.round((totalResueltas / totalEmergencias) * 100) : 0;
+
+  // 3. Tiempo Promedio Respuesta
   const unidadesWhere: { parte: typeof whereClause; carroId?: string } = { parte: whereClause };
   if (carroIdFilter) {
     unidadesWhere.carroId = carroIdFilter;
   }
-
-  const SEMANAS = 4;
-  const hoyReal = new Date();
-  const finHeatmap =
-    anio === anioActual
-      ? new Date(hoyReal.getFullYear(), hoyReal.getMonth(), hoyReal.getDate(), 23, 59, 59, 999)
-      : new Date(Date.UTC(anio, 11, 31, 23, 59, 59, 999));
-  const inicioHeatmap = new Date(finHeatmap);
-  inicioHeatmap.setHours(0, 0, 0, 0);
-  const diaSemana = inicioHeatmap.getDay();
-  const diasHastaLunes = diaSemana === 0 ? 6 : diaSemana - 1;
-  inicioHeatmap.setDate(inicioHeatmap.getDate() - diasHastaLunes - (SEMANAS - 1) * 7);
-
-  const [
-    totalEmergencias,
-    totalResueltas,
-    emergenciasEsteMes,
-    unidades,
-    partesAnio,
-    recientesPartes,
-    carrosTodos,
-    aniosRows,
-  ] = await Promise.all([
-    prisma.parteEmergencia.count({ where: whereClause }),
-    prisma.parteEmergencia.count({
-      where: { ...whereClause, estado: { codigo: 'COMPLETADO' } },
-    }),
-    prisma.parteEmergencia.count({ where: whereClauseMes }),
-    prisma.unidadEnEmergencia.findMany({
-      where: unidadesWhere,
-      select: { horaSalida: true, horaLlegada: true },
-    }),
-    prisma.parteEmergencia.findMany({
-      where: whereClause,
-      select: {
-        fechaEmergencia: true,
-        metadata: true,
-        clave: { select: { codigo: true } },
-      },
-    }),
-    prisma.parteEmergencia.findMany({
-      where: whereClause,
-      orderBy: { fechaEmergencia: 'desc' },
-      take: 5,
-      include: { clave: true, estado: true, unidades: { include: { carro: true } } },
-    }),
-    prisma.carro.findMany({
-      include: {
-        mantenimientos: {
-          orderBy: { fechaRegistro: 'desc' },
-          take: 1,
-        },
-      },
-    }),
-    prisma.$queryRaw<{ anio: number }[]>`
-      SELECT DISTINCT EXTRACT(YEAR FROM pe.fecha_emergencia)::int AS anio
-      FROM parte_emergencia pe
-      INNER JOIN catalogo_estado_parte cep ON cep.id = pe.estado_id
-      WHERE cep.codigo <> 'ANULADO'
-      ORDER BY anio DESC
-    `,
-  ]);
-
-  const porcentajeResueltas =
-    totalEmergencias > 0 ? Math.round((totalResueltas / totalEmergencias) * 100) : 0;
+  const unidades = await prisma.unidadEnEmergencia.findMany({
+    where: unidadesWhere,
+    select: { horaSalida: true, horaLlegada: true },
+  });
 
   let totalRespuestaMs = 0;
   let validRespuestaCount = 0;
@@ -232,14 +92,58 @@ export const getDashboardResumen = async (anioParam?: number, claveFilter?: stri
       }
     }
   }
-  const tiempoPromedioRespuestaMin =
-    validRespuestaCount > 0
-      ? Math.round(totalRespuestaMs / (validRespuestaCount * 1000 * 60))
-      : 0;
+  const tiempoPromedioRespuestaMin = validRespuestaCount > 0 ? Math.round(totalRespuestaMs / (validRespuestaCount * 1000 * 60)) : 0;
 
-  const porMes = agruparPorMes(partesAnio);
-  const porTipo = agruparPorTipo(partesAnio);
-  const aniosConDatos = aniosRows.map((r) => r.anio);
+  // 4. Emergencias Este Mes
+  const anioActual = new Date().getFullYear();
+  const mesReferencia = anio === anioActual ? currentMonth : 12;
+  const inicioMesFiltrado = new Date(Date.UTC(anio, mesReferencia - 1, 1, 0, 0, 0));
+  const finMesFiltrado = new Date(Date.UTC(anio, mesReferencia, 0, 23, 59, 59, 999));
+  const whereClauseMes = { ...whereClause, fechaEmergencia: { gte: inicioMesFiltrado, lte: finMesFiltrado } };
+  const emergenciasEsteMes = await prisma.parteEmergencia.count({ where: whereClauseMes });
+
+  // 5. porMes
+  const allPartes = await prisma.parteEmergencia.findMany({
+    where: whereClause,
+    select: { fechaEmergencia: true },
+  });
+  const monthGroups: Record<string, number> = {};
+  for (const p of allPartes) {
+    const d = p.fechaEmergencia;
+    const period = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    monthGroups[period] = (monthGroups[period] || 0) + 1;
+  }
+  const porMes = Object.entries(monthGroups)
+    .map(([periodo, cantidad]) => ({ periodo, cantidad }))
+    .sort((a, b) => a.periodo.localeCompare(b.periodo));
+
+  const partesParaAnios = await prisma.parteEmergencia.findMany({
+    where: parteWhereNoAnulado(),
+    select: { fechaEmergencia: true },
+  });
+  const aniosConDatos = [...new Set(partesParaAnios.map((p) => p.fechaEmergencia.getFullYear()))].sort((a, b) => b - a);
+
+  // 6. porTipo
+  const partesConClave = await prisma.parteEmergencia.findMany({
+    where: whereClause,
+    include: { clave: true },
+  });
+  const typeGroups: Record<string, number> = {};
+  for (const p of partesConClave) {
+    const code = claveCodigoParte(p);
+    typeGroups[code] = (typeGroups[code] || 0) + 1;
+  }
+  const porTipo = Object.entries(typeGroups)
+    .map(([claveEmergencia, cantidad]) => ({ claveEmergencia, cantidad }))
+    .sort((a, b) => b.cantidad - a.cantidad || a.claveEmergencia.localeCompare(b.claveEmergencia));
+
+  // 7. Recientes
+  const recientesPartes = await prisma.parteEmergencia.findMany({
+    where: whereClause,
+    orderBy: { fechaEmergencia: 'desc' },
+    take: 5,
+    include: { clave: true, estado: true, unidades: { include: { carro: true } } },
+  });
 
   const recientes = recientesPartes.map((p) => ({
     id: p.id,
@@ -251,25 +155,64 @@ export const getDashboardResumen = async (anioParam?: number, claveFilter?: stri
     unidades: p.unidades.map((u) => u.carro.nomenclatura),
   }));
 
-  const heatmapSemanas = construirHeatmap(partesAnio, inicioHeatmap, finHeatmap, SEMANAS);
+  // Heatmap: últimas 4 semanas respecto al año filtrado (fin de año si es pasado)
+  const SEMANAS = 4;
+  const hoyReal = new Date();
+  const finHeatmap =
+    anio === anioActual
+      ? new Date(hoyReal.getFullYear(), hoyReal.getMonth(), hoyReal.getDate(), 23, 59, 59, 999)
+      : new Date(Date.UTC(anio, 11, 31, 23, 59, 59, 999));
+  const inicioHeatmap = new Date(finHeatmap);
+  inicioHeatmap.setHours(0, 0, 0, 0);
+  const diaSemana = inicioHeatmap.getDay();
+  const diasHastaLunes = diaSemana === 0 ? 6 : diaSemana - 1;
+  inicioHeatmap.setDate(inicioHeatmap.getDate() - diasHastaLunes - (SEMANAS - 1) * 7);
 
+  const partesHeatmap = await prisma.parteEmergencia.findMany({
+    where: whereClause,
+    select: { fechaEmergencia: true },
+  });
+  const conteoPorDia: Record<string, number> = {};
+  for (const p of partesHeatmap) {
+    const fecha = p.fechaEmergencia;
+    if (fecha < inicioHeatmap || fecha > finHeatmap) continue;
+    const key = fecha.toISOString().slice(0, 10);
+    conteoPorDia[key] = (conteoPorDia[key] || 0) + 1;
+  }
+
+  const heatmapSemanas: number[][] = [];
+  for (let w = 0; w < SEMANAS; w++) {
+    const semana: number[] = [];
+    for (let d = 0; d < 7; d++) {
+      const celda = new Date(inicioHeatmap);
+      celda.setDate(inicioHeatmap.getDate() + w * 7 + d);
+      const key = celda.toISOString().slice(0, 10);
+      semana.push(conteoPorDia[key] || 0);
+    }
+    heatmapSemanas.push(semana);
+  }
+
+  // 9–10. Alertas y semáforo de unidades (checklist + estado en BD)
   const alertas: any[] = [];
-  const carros = carroIdFilter ? carrosTodos.filter((c) => c.id === carroIdFilter) : carrosTodos;
-  const carroIds = carros.map((c) => c.id);
-
-  const [cambiosEstadoAuditoria, ejecucionesSemaforo] = await Promise.all([
-    prisma.auditoriaUsuario.findMany({
-      where: {
-        accion: 'CAMBIAR_ESTADO_CARRO',
-        resultado: 'OK',
-        entidadId: { in: carroIds },
+  const carrosTodos = await prisma.carro.findMany({
+    include: {
+      mantenimientos: {
+        orderBy: { fechaRegistro: 'desc' },
+        take: 1,
       },
-      orderBy: { createdAt: 'desc' },
-      select: { entidadId: true, detalle: true },
-    }),
-    obtenerUltimasEjecucionesChecklist(carroIds),
-  ]);
+    },
+  });
+  const carros = carroIdFilter ? carrosTodos.filter((c) => c.id === carroIdFilter) : carrosTodos;
 
+  const cambiosEstadoAuditoria = await prisma.auditoriaUsuario.findMany({
+    where: {
+      accion: 'CAMBIAR_ESTADO_CARRO',
+      resultado: 'OK',
+      entidadId: { in: carros.map((c) => c.id) },
+    },
+    orderBy: { createdAt: 'desc' },
+    select: { entidadId: true, detalle: true },
+  });
   const ultimoCambioEstadoPorCarro = new Map<string, { motivo: string; fechaEfectiva: string }>();
   for (const row of cambiosEstadoAuditoria) {
     if (!row.entidadId || ultimoCambioEstadoPorCarro.has(row.entidadId)) continue;
@@ -277,7 +220,11 @@ export const getDashboardResumen = async (anioParam?: number, claveFilter?: stri
     if (parsed) ultimoCambioEstadoPorCarro.set(row.entidadId, parsed);
   }
 
-  const ultimaEjecucionPorCarroTipo = new Map<string, ChecklistSemaforoRow>();
+  const ejecucionesSemaforo = await prisma.checklistEjecucion.findMany({
+    orderBy: { fechaRevision: 'desc' },
+  });
+
+  const ultimaEjecucionPorCarroTipo = new Map<string, (typeof ejecucionesSemaforo)[number]>();
   for (const exec of ejecucionesSemaforo) {
     if (esChecklistBorrador(exec.respuestasJson) || exec.estado === 'BORRADOR') continue;
     const key = `${exec.entidadId}::${exec.entidadTipo}`;
@@ -286,7 +233,7 @@ export const getDashboardResumen = async (anioParam?: number, claveFilter?: stri
     }
   }
 
-  const mapChecklist = (exec: ChecklistSemaforoRow | undefined) => {
+  const mapChecklist = (exec: (typeof ejecucionesSemaforo)[number] | undefined) => {
     if (!exec) return null;
     const fuente = exec.respuestasJson;
     const conteo = contarItemsDesdeRespuestas(fuente);
@@ -297,8 +244,7 @@ export const getDashboardResumen = async (anioParam?: number, claveFilter?: stri
       itemsOk: conteo?.itemsOk ?? null,
       itemsCriticos: evaluacion?.itemsCriticos ?? null,
       porcentajeCompleto: evaluacion?.porcentajeCompleto ?? null,
-      completo:
-        exec.estado === 'COMPLETADO' && (conteo ? conteo.itemsOk >= conteo.totalItems : false),
+      completo: exec.estado === 'COMPLETADO' && (conteo ? conteo.itemsOk >= conteo.totalItems : false),
     };
   };
 

@@ -4,7 +4,6 @@ import { FormsModule } from '@angular/forms';
 import type { AuditoriaItemDto } from '../../models/auditoria.dto';
 import { AuditoriaService } from '../../services/auditoria.service';
 import { ToastService } from '../../services/toast.service';
-import { mensajeApiError } from '../../utils/api-error.util';
 import { SidepIconsModule } from '../../shared/sidep-icons.module';
 
 @Component({
@@ -72,7 +71,7 @@ export class AuditoriaLogComponent implements OnInit {
           this.loading = false;
         },
         error: (err) => {
-          const msg = mensajeApiError(err, 'No se pudo cargar el registro de auditoría.');
+          const msg = err?.error?.error ?? 'No se pudo cargar el registro de auditoría.';
           this.error = msg;
           this.toast.error(msg);
           this.loading = false;

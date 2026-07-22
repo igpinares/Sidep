@@ -4,8 +4,7 @@ import {
     restablecerPasswordConToken,
     solicitarRecuperacionPassword,
 } from './password-reset.service';
-import prisma from '../../prisma';
-import { refrescarSesion, revocarPorJti, revocarTodasSesionesUsuario } from './token-sesion.service';
+import prisma from '../../prisma'; 
 import { validarRut } from '../../utils/rut.util';
 import { esErrorConexionPrisma } from '../../utils/db-retry.util';
 import {
@@ -50,7 +49,6 @@ export const login = async (req: Request, res: Response) => {
         const nombreCompleto = `${resultado.usuario.nombres} ${resultado.usuario.apellidoPaterno} ${resultado.usuario.apellidoMaterno}`.trim();
         const dataMapped = {
             token: resultado.token,
-            refreshToken: resultado.refreshToken,
             usuario: {
                 id: parseInt(resultado.usuario.rut.replace(/[^0-9]/g, ''), 10) || 0,
                 nombre: nombreCompleto,
@@ -127,33 +125,7 @@ export const me = async (req: Request, res: Response) => {
 
 // 4. LOGOUT
 export const logout = async (req: Request, res: Response) => {
-    const jti = (req as any).tokenJti as string | undefined;
-    const rut = (req as any).dbUser?.rut as string | undefined;
-    await revocarPorJti(jti);
-    if (req.body?.cerrarTodas === true && rut) {
-        await revocarTodasSesionesUsuario(rut);
-    }
     return res.status(200).json({ success: true, message: 'Sesión cerrada' });
-};
-
-// 4b. REFRESH TOKEN
-export const refresh = async (req: Request, res: Response) => {
-    try {
-        const refreshToken = String(req.body?.refreshToken ?? '').trim();
-        if (!refreshToken) {
-            return res.status(400).json({ success: false, message: 'Refresh token requerido' });
-        }
-        const tokens = await refrescarSesion(refreshToken);
-        return res.status(200).json({
-            success: true,
-            data: { token: tokens.accessToken, refreshToken: tokens.refreshToken },
-        });
-    } catch (error: any) {
-        return res.status(401).json({
-            success: false,
-            message: error?.message || 'No se pudo renovar la sesión',
-        });
-    }
 };
 
 // 5. LOGIN DEMO

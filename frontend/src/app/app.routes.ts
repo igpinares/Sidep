@@ -33,8 +33,9 @@ import {
   loadAuditoriaChecklistsComponent,
   loadAuditoriaUsuariosComponent,
   loadAuditoriaLogComponent,
-  loadAuditoriaDatosSensiblesComponent,
-  rutaPlaceholder,
+  loadInventariosShellComponent,
+  loadInventariosResumenComponent,
+  loadInventariosBodegaComponent,
 } from './routing/lazy-routes';
 
 /**
@@ -64,7 +65,7 @@ export const routes: Routes = [
     canActivate: [authGuard],
     loadComponent: loadMainLayoutComponent,
     children: [
-      { path: '', title: 'Estadísticas · SIDEP', loadComponent: loadDashboardComponent, data: { preloadPriority: 0 } },
+      { path: '', title: 'Estadísticas · SIDEP', loadComponent: loadDashboardComponent },
       {
         path: 'partes/nuevo',
         title: 'Nuevo parte · SIDEP',
@@ -81,7 +82,6 @@ export const routes: Routes = [
         path: 'partes',
         title: 'Partes de emergencia · SIDEP',
         loadComponent: loadPartesListaComponent,
-        data: { preloadPriority: 0 },
       },
       {
         path: 'catalogo-emergencias',
@@ -100,16 +100,20 @@ export const routes: Routes = [
         path: 'carros',
         title: 'Carros · SIDEP',
         loadComponent: loadCarrosPageComponent,
-        data: { preloadPriority: 1 },
       },
-      { path: 'inventarios/bodega', ...rutaPlaceholder('Inventarios — Bodega') },
-      { path: 'inventarios', ...rutaPlaceholder('Inventarios') },
+      {
+        path: 'inventarios',
+        loadComponent: loadInventariosShellComponent,
+        children: [
+          { path: '', title: 'Inventarios · SIDEP', loadComponent: loadInventariosResumenComponent },
+          { path: 'bodega', title: 'Inventarios · Bodega · SIDEP', loadComponent: loadInventariosBodegaComponent },
+        ],
+      },
       {
         path: 'checklist-era',
         title: 'Checklist ERA · SIDEP',
         canDeactivate: [edicionPendienteGuard],
         loadComponent: loadChecklistEraComponent,
-        data: { preloadPriority: 2 },
       },
       {
         path: 'checklist/:unidad',
@@ -121,7 +125,6 @@ export const routes: Routes = [
         path: 'checklist',
         title: 'Checklist · SIDEP',
         loadComponent: loadChecklistSelectorComponent,
-        data: { preloadPriority: 1 },
       },
       {
         path: 'bolso-trauma',
@@ -131,7 +134,6 @@ export const routes: Routes = [
             path: '',
             title: 'Bolso de trauma · SIDEP',
             loadComponent: loadBolsoTraumaComponent,
-            data: { preloadPriority: 2 },
           },
           {
             path: ':unidad',
@@ -181,11 +183,6 @@ export const routes: Routes = [
             title: 'Auditoría · Trazabilidad · SIDEP',
             loadComponent: loadAuditoriaLogComponent,
           },
-          {
-            path: 'datos-sensibles',
-            title: 'Auditoría · Datos sensibles · SIDEP',
-            loadComponent: loadAuditoriaDatosSensiblesComponent,
-          },
         ],
       },
       {
@@ -209,13 +206,11 @@ export const routes: Routes = [
         title: 'Licencias · SIDEP',
         canDeactivate: [edicionPendienteGuard],
         loadComponent: loadLicenciasPageComponent,
-        data: { preloadPriority: 2 },
       },
       {
         path: 'analitica-operacional',
         title: 'Analítica operacional · SIDEP',
         loadComponent: loadAnaliticaPageComponent,
-        data: { preloadPriority: 2 },
       },
     ],
   },

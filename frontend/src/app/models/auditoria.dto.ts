@@ -33,34 +33,6 @@ export interface AuditoriaFiltrosDto {
   hasta?: string;
 }
 
-export interface AccesoSensibleItemDto {
-  id: string;
-  usuarioRut: string;
-  usuarioNombre: string | null;
-  tipoDato: string;
-  entidadId: string | null;
-  ruta: string | null;
-  ipOrigen: string | null;
-  createdAt: string;
-}
-
-export interface AccesosSensiblesPaginaDto {
-  items: AccesoSensibleItemDto[];
-  total: number;
-  page: number;
-  pageSize: number;
-  totalPages: number;
-}
-
-export interface AccesosSensiblesFiltrosDto {
-  page?: number;
-  pageSize?: number;
-  rut?: string;
-  tipoDato?: string;
-  desde?: string;
-  hasta?: string;
-}
-
 export interface AuditoriaHallazgoDto {
   id: string;
   modulo: string;

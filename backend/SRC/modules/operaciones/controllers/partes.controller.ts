@@ -90,21 +90,6 @@ export const obtenerMetricas = async (req: Request, res: Response): Promise<Resp
   }
 };
 
-export const obtenerMuestraAsistencia = async (req: Request, res: Response): Promise<Response> => {
-  try {
-    const excluir = String(req.query.excluir || '').trim();
-    const limite = req.query.limite ? Number(req.query.limite) : 30;
-    if (!excluir) {
-      return res.status(400).json({ message: 'Parámetro excluir requerido' });
-    }
-    const muestra = await partesService.obtenerMuestraAsistencia(excluir, limite);
-    return res.status(200).json(muestra);
-  } catch (error: any) {
-    console.error('Error al obtener muestra de asistencia:', error);
-    return res.status(500).json({ message: error.message || 'Error al obtener muestra de asistencia' });
-  }
-};
-
 export const obtenerPartePorId = async (req: Request, res: Response): Promise<Response> => {
   try {
     const id = String(req.params.id);

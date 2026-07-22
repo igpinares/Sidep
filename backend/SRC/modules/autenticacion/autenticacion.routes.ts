@@ -4,7 +4,6 @@ import {
     register,
     me,
     logout,
-    refresh,
     recuperarPassword,
     restablecerPassword,
 } from './autenticacion.controller';
@@ -45,7 +44,6 @@ router.post('/recuperar-password', recoverLimiter, recuperarPassword);
 router.post('/restablecer-password', recoverLimiter, restablecerPassword);
 
 router.get('/me', protect, me);
-router.post('/refresh', refresh);
 router.post('/logout', protect, logout);
 
 export default router;

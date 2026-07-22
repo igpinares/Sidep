@@ -1,3 +1,5 @@
+import * as XLSX from 'xlsx';
+
 export interface ExcelExportSidepOpts {
   titulo: string;
   meta?: string[];
@@ -9,8 +11,7 @@ export interface ExcelExportSidepOpts {
 }
 
 /** Exporta Excel con cabecera institucional SIDEP y anchos de columna opcionales. */
-export async function exportarExcelSidep(opts: ExcelExportSidepOpts): Promise<void> {
-  const XLSX = await import('xlsx');
+export function exportarExcelSidep(opts: ExcelExportSidepOpts): void {
   const generado = new Date();
   const encabezado: unknown[][] = [
     [opts.titulo],

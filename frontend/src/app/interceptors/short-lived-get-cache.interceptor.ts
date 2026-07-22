@@ -2,7 +2,7 @@ import { HttpInterceptorFn, HttpResponse } from '@angular/common/http';
 import { of } from 'rxjs';
 import { tap } from 'rxjs/operators';
 
-const TTL_MS = 300_000;
+const TTL_MS = 20_000;
 
 type Entry = { at: number; body: unknown };
 
@@ -23,40 +23,11 @@ function pathSinQuery(url: string): string {
 
 function debeCachearse(urlCompleto: string): boolean {
   const p = pathSinQuery(urlCompleto);
-  if (p.endsWith('/api/operaciones/partes/metricas') || p.endsWith('/api/partes/metricas')) {
-    return true;
-  }
-  if (p.includes('/api/dashboard/resumen')) {
-    return true;
-  }
-  if (p.endsWith('/api/auth/mi-navegacion')) {
-    return true;
-  }
-  if (p.endsWith('/api/rrhh/configuracion-operativa') || p.endsWith('/api/branding-public')) {
-    return true;
-  }
-  if (/\/api\/logistica\/carros$/.test(p)) {
-    return true;
-  }
-  if (p.endsWith('/api/usuarios/selector')) {
-    return true;
-  }
-  if (/\/api\/(?:operaciones\/)?partes\/pagina$/.test(p)) {
-    return true;
-  }
-  if (p.includes('/api/logistica/checklist/historial')) {
-    return true;
-  }
-  if (p.includes('/api/logistica/checklist/plantillas')) {
-    return true;
-  }
-  if (p.includes('/api/logistica/carros/historial-general')) {
-    return true;
-  }
-  if (p.endsWith('/api/usuarios') || /\/api\/usuarios\/selector$/.test(p)) {
-    return true;
-  }
-  return false;
+  return (
+    p.endsWith('/api/operaciones/partes/metricas') ||
+    p.endsWith('/api/partes/metricas') ||
+    p.includes('/api/dashboard/resumen')
+  );
 }
 
 function esMutacionPartes(rutaSinQuery: string): boolean {
@@ -66,48 +37,33 @@ function esMutacionPartes(rutaSinQuery: string): boolean {
   return !rutaSinQuery.endsWith('/metricas') && !rutaSinQuery.endsWith('/pagina');
 }
 
-function invalidarCachesLecturaFrecuente(): void {
+function invalidarCachesPartesYDashboard(): void {
   const keys = [...cache.keys()];
   for (const k of keys) {
     const p = pathSinQuery(k);
     if (
       p.endsWith('/api/operaciones/partes/metricas') ||
       p.endsWith('/api/partes/metricas') ||
-      p.includes('/api/dashboard/resumen') ||
-      /\/api\/(?:operaciones\/)?partes\/pagina$/.test(p)
+      p.includes('/api/dashboard/resumen')
     ) {
       cache.delete(k);
     }
   }
 }
 
-function invalidarCachesCarros(): void {
-  const keys = [...cache.keys()];
-  for (const k of keys) {
-    if (/\/api\/logistica\/carros$/.test(pathSinQuery(k))) {
-      cache.delete(k);
-    }
-  }
-}
-
 /**
- * GET con TTL corto: datos maestros y lecturas frecuentes al navegar entre módulos.
+ * GET con TTL corto: métricas de partes, resumen dashboard.
+ * Invalidación al crear/actualizar un parte.
  */
 export const shortLivedGetCacheInterceptor: HttpInterceptorFn = (req, next) => {
   const url = req.url;
   const rutaBase = pathSinQuery(url);
 
-  if (req.method !== 'GET') {
-    if (esMutacionPartes(rutaBase)) {
-      invalidarCachesLecturaFrecuente();
-    }
-    if (/^\/api\/logistica\/carros\b/.test(rutaBase)) {
-      invalidarCachesCarros();
-    }
-    return next(req);
+  if (req.method !== 'GET' && esMutacionPartes(rutaBase)) {
+    invalidarCachesPartesYDashboard();
   }
 
-  if (!debeCachearse(url)) {
+  if (req.method !== 'GET' || !debeCachearse(url)) {
     return next(req);
   }
 

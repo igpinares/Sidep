@@ -54,7 +54,7 @@
             class="sid-history-filter w-full min-w-0 py-1.5 text-[11px] text-white sm:text-xs"
           >
             <option [ngValue]="'todas'">Todas</option>
-            @for (car of carrosFiltro; track car.id) {
+            @for (car of carros; track car.id) {
               <option [ngValue]="car.id">{{ car.nomenclatura }}</option>
             }
           </select>

@@ -3,7 +3,6 @@ import type { SesionUsuarioDto } from '../../models/auth.dto';
 import type { AuthSesionStorage } from './auth-sesion-storage.interface';
 
 const TOKEN_KEY = 'sidep_token';
-const REFRESH_KEY = 'sidep_refresh_token';
 const USER_KEY = 'sidep_user';
 
 /**
@@ -18,14 +17,6 @@ export class AuthLocalStorageService implements AuthSesionStorage {
 
   setToken(token: string): void {
     localStorage.setItem(TOKEN_KEY, token);
-  }
-
-  getRefreshToken(): string | null {
-    return localStorage.getItem(REFRESH_KEY);
-  }
-
-  setRefreshToken(token: string): void {
-    localStorage.setItem(REFRESH_KEY, token);
   }
 
   getUsuarioGuardado(): SesionUsuarioDto | null {
@@ -46,7 +37,6 @@ export class AuthLocalStorageService implements AuthSesionStorage {
 
   limpiar(): void {
     localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(REFRESH_KEY);
     localStorage.removeItem(USER_KEY);
   }
 }

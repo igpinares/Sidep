@@ -43,10 +43,8 @@
             @for (item of section.items; track item.routerLink) {
               <a
                 [routerLink]="item.routerLink"
-                class="sid-nav-item sid-nav-glass sid-card-hover flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors duration-75"
+                class="sid-nav-item sid-nav-glass sid-card-hover flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors duration-150"
                 [ngClass]="navClasses(navActive(item))"
-                (mouseenter)="prefetchModulo(item.routerLink)"
-                (touchstart)="prefetchModulo(item.routerLink)"
                 (click)="cerrarSidebar()"
               >
                 <lucide-icon
@@ -104,10 +102,10 @@
     id="main-content"
     tabindex="-1"
     class="sid-shell__main sid-scroll-dark min-h-0 w-full min-w-0 flex-1 overflow-x-hidden overflow-y-auto pb-[env(safe-area-inset-bottom)] pt-14 outline-none lg:pt-0"
+    [class.route-fade-in]="routeTransitioning"
   >
     <router-outlet />
   </main>
   <app-confirm-dialog />
   <app-cambio-estado-dialog />
-  <app-offline-status-banner />
 </div>

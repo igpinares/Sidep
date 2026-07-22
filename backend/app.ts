@@ -1,7 +1,8 @@
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
-import rateLimit from 'express-rate-limit';
+import fs from 'fs';
+import path from 'path';
 import authRoutes from './SRC/modules/autenticacion/autenticacion.routes';
 import logisticaRoutes from './SRC/modules/logistica/logistica.routes';
 import operacionesRoutes from './SRC/modules/operaciones/operaciones.routes';
@@ -15,73 +16,47 @@ import { protect } from './SRC/middlewares/auth.middleware';
 import { requireRoles } from './SRC/middlewares/role.middleware';
 import prisma from './SRC/prisma';
 import { auditoriaMiddleware } from './SRC/modules/auditoria/middlewares/auditoria.middleware';
-import { auditarAccesoDatosSensibles } from './SRC/middlewares/datos-sensibles.middleware';
 
 const app = express();
-app.disable('x-powered-by');
 
-const esProd = process.env.NODE_ENV === 'production';
+function origenesCorsPermitidos(): string[] {
+  const raw = [
+    process.env.FRONTEND_URL,
+    process.env.APP_PUBLIC_URL,
+    process.env.RENDER_EXTERNAL_URL,
+  ]
+    .filter(Boolean)
+    .map((v) => String(v).trim().replace(/\/$/, ''));
+  return [...new Set(raw.length > 0 ? raw : ['http://localhost:4200'])];
+}
 
+// Middlewares obligatorios
+if (process.env.NODE_ENV === 'production') {
+  app.use(helmet());
+} else {
+  app.use(helmet({ contentSecurityPolicy: false }));
+}
 app.use(
-  helmet({
-    contentSecurityPolicy: esProd
-      ? {
-          directives: {
-            defaultSrc: ["'self'"],
-            scriptSrc: ["'self'"],
-            styleSrc: ["'self'", "'unsafe-inline'"],
-            imgSrc: ["'self'", 'data:', 'https:'],
-            connectSrc: ["'self'"],
-            fontSrc: ["'self'"],
-            objectSrc: ["'none'"],
-            frameAncestors: ["'none'"],
-            upgradeInsecureRequests: [],
-          },
-        }
-      : false,
-    hsts: esProd ? { maxAge: 31_536_000, includeSubDomains: true, preload: true } : false,
-    frameguard: { action: 'deny' },
-    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+  cors({
+    origin(origin, callback) {
+      const permitidos = origenesCorsPermitidos();
+      if (!origin || permitidos.includes(origin.replace(/\/$/, ''))) {
+        callback(null, true);
+        return;
+      }
+      callback(new Error('Origen no permitido por CORS'));
+    },
+    credentials: true,
   }),
 );
-app.use(cors({
-  origin: process.env.FRONTEND_URL || 'http://localhost:4200',
-  credentials: true,
-}));
-
-const apiLimiter = rateLimit({
-  windowMs: 60 * 1000,
-  max: 300,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { success: false, message: 'Demasiadas solicitudes. Intente de nuevo en un momento.' },
-});
-app.use('/api', apiLimiter);
-
 app.use(express.json({ limit: '20mb' })); // Permite recibir información en JSON
 app.use(express.urlencoded({ limit: '20mb', extended: true }));
 
 // --- RUTAS DE LA API (MODULARES) ---
 
 // 1. Ruta de estado (Healthcheck)
-app.get('/api/health', async (req, res) => {
-  const inicio = Date.now();
-  let dbOk = false;
-  try {
-    await prisma.$queryRaw`SELECT 1`;
-    dbOk = true;
-  } catch {
-    dbOk = false;
-  }
-  const status = dbOk ? 200 : 503;
-  res.status(status).json({
-    status: dbOk ? 'ok' : 'degraded',
-    servicio: 'SIDEP API',
-    baseDatos: dbOk ? 'conectada' : 'sin conexion',
-    latenciaMs: Date.now() - inicio,
-    entorno: process.env.NODE_ENV || 'development',
-    timestamp: new Date().toISOString(),
-  });
+app.get('/api/health', (req, res) => {
+  res.status(200).json({ status: 'Servidor SIDEP Operativo 🚒' });
 });
 
 // 2. Ruta de Branding Público (Configuración básica)
@@ -125,6 +100,7 @@ app.get('/api/auth/mi-navegacion', protect, async (req, res) => {
       '/partes',
       '/catalogo-emergencias',
       '/carros',
+      '/inventarios',
       '/checklist',
       '/checklist-era',
       '/bolso-trauma',
@@ -132,6 +108,7 @@ app.get('/api/auth/mi-navegacion', protect, async (req, res) => {
       '/analitica-operacional',
       '/usuarios',
       '/configuraciones',
+      '/auditoria',
       '/perfil'
     ];
 
@@ -139,11 +116,12 @@ app.get('/api/auth/mi-navegacion', protect, async (req, res) => {
       (path) =>
         path !== '/usuarios' &&
         path !== '/configuraciones' &&
-        path !== '/catalogo-emergencias'
+        path !== '/catalogo-emergencias' &&
+        path !== '/auditoria'
     );
 
     const operativesAdminCapitan = OPCIONES_MENU_SIDEP.filter(
-      (path) => path !== '/usuarios' && path !== '/configuraciones'
+      (path) => path !== '/usuarios' && path !== '/configuraciones' && path !== '/auditoria'
     );
 
     let paths: string[] = [];
@@ -158,21 +136,20 @@ app.get('/api/auth/mi-navegacion', protect, async (req, res) => {
       paths = sinCatalogoNiAdmin;
     }
 
-    res.set('Cache-Control', 'private, max-age=120');
     res.status(200).json({ paths });
   } catch (error) {
     console.error('🔥 ERROR EN MI-NAVEGACION:', error);
-    res.status(500).json({ success: false, message: 'Error al obtener la navegación del usuario' });
+    res.status(500).json({ success: false, error: 'Error al obtener la navegación del usuario' });
   }
 });
 
 // Enchufamos los módulos con el middleware de auditoría agregado en tus rutas
 app.use('/api/auth', auditoriaMiddleware, authRoutes);
-app.use('/api/logistica', protect, auditarAccesoDatosSensibles, auditoriaMiddleware, logisticaRoutes);
-app.use('/api/operaciones', protect, auditarAccesoDatosSensibles, auditoriaMiddleware, operacionesRoutes);
-app.use('/api/rrhh', protect, auditarAccesoDatosSensibles, auditoriaMiddleware, rrhhRoutes);
-app.use('/api/usuarios', protect, auditarAccesoDatosSensibles, auditoriaMiddleware, usuariosRoutes);
-app.use('/api/licencias', protect, auditarAccesoDatosSensibles, auditoriaMiddleware, licenciasRoutes);
+app.use('/api/logistica', auditoriaMiddleware, logisticaRoutes);
+app.use('/api/operaciones', auditoriaMiddleware, operacionesRoutes);
+app.use('/api/rrhh', auditoriaMiddleware, rrhhRoutes);
+app.use('/api/usuarios', auditoriaMiddleware, usuariosRoutes);
+app.use('/api/licencias', auditoriaMiddleware, licenciasRoutes);
 app.use('/api/auditoria', auditoriaRoutes);
 app.use('/api/reportes', protect, reportesRoutes);
 app.use('/api/dashboard', protect, dashboardRoutes);
@@ -198,7 +175,7 @@ app.get('/api/roles', protect, async (req, res) => {
     );
   } catch (error) {
     console.error('🔥 ERROR AL LISTAR ROLES:', error);
-    return enviarErrorJson(res, 500, 'Error al obtener roles');
+    return res.status(500).json({ success: false, error: 'Error al obtener roles' });
   }
 });
 
@@ -215,7 +192,7 @@ app.post('/api/roles', protect, requireRoles('ADMIN'), async (req, res) => {
   try {
     const nombre = String(req.body?.nombre ?? '').trim();
     if (!nombre) {
-      return enviarErrorJson(res, 400, 'El nombre del rol es requerido.');
+      return res.status(400).json({ success: false, error: 'El nombre del rol es requerido.' });
     }
 
     let codigo = normalizarCodigoRol(nombre);
@@ -227,7 +204,7 @@ app.post('/api/roles', protect, requireRoles('ADMIN'), async (req, res) => {
       where: { OR: [{ codigo }, { nombre }] },
     });
     if (duplicado) {
-      return enviarErrorJson(res, 409, 'Ya existe un rol con ese nombre o código.');
+      return res.status(409).json({ success: false, error: 'Ya existe un rol con ese nombre o código.' });
     }
 
     const activo = req.body?.activo === false ? 0 : 1;
@@ -243,7 +220,7 @@ app.post('/api/roles', protect, requireRoles('ADMIN'), async (req, res) => {
     });
   } catch (error) {
     console.error('🔥 ERROR AL CREAR ROL:', error);
-    return enviarErrorJson(res, 500, 'Error al crear rol');
+    return res.status(500).json({ success: false, error: 'Error al crear rol' });
   }
 });
 
@@ -251,7 +228,7 @@ app.patch('/api/roles/:id', protect, requireRoles('ADMIN'), async (req, res) => 
   try {
     const id = Number(req.params.id);
     if (!Number.isFinite(id)) {
-      return enviarErrorJson(res, 400, 'ID de rol inválido.');
+      return res.status(400).json({ success: false, error: 'ID de rol inválido.' });
     }
     const { activo, nombre } = req.body ?? {};
     const data: { activo?: number; nombre?: string } = {};
@@ -262,7 +239,7 @@ app.patch('/api/roles/:id', protect, requireRoles('ADMIN'), async (req, res) => 
       data.nombre = String(nombre).trim();
     }
     if (Object.keys(data).length === 0) {
-      return enviarErrorJson(res, 400, 'Nada que actualizar.');
+      return res.status(400).json({ success: false, error: 'Nada que actualizar.' });
     }
     const updated = await prisma.rolUsuario.update({ where: { id }, data });
     return res.status(200).json({
@@ -273,12 +250,49 @@ app.patch('/api/roles/:id', protect, requireRoles('ADMIN'), async (req, res) => 
     });
   } catch (error) {
     console.error('🔥 ERROR AL ACTUALIZAR ROL:', error);
-    return enviarErrorJson(res, 500, 'Error al actualizar rol');
+    return res.status(500).json({ success: false, error: 'Error al actualizar rol' });
   }
 });
 
 import { errorHandler } from './SRC/middlewares/error-handler';
-import { enviarErrorJson } from './SRC/utils/api-response.util';
+
+function resolverCarpetaFrontend(): string | null {
+  const candidatos = [
+    process.env.STATIC_DIR?.trim(),
+    path.join(process.cwd(), 'frontend/dist/frontend/browser'),
+    path.join(process.cwd(), 'frontend/dist/frontend'),
+    path.join(__dirname, '../frontend/dist/frontend/browser'),
+    path.join(__dirname, '../../frontend/dist/frontend/browser'),
+    path.join(__dirname, '../frontend/dist/frontend'),
+    path.join(__dirname, '../../frontend/dist/frontend'),
+  ].filter((p): p is string => Boolean(p));
+
+  for (const dir of candidatos) {
+    if (fs.existsSync(path.join(dir, 'index.html'))) {
+      return dir;
+    }
+  }
+  return null;
+}
+
+/** En producción sirve el build de Angular (misma URL que la API). */
+function configurarFrontendEstatico(): void {
+  if (process.env.NODE_ENV !== 'production') return;
+
+  const staticRoot = resolverCarpetaFrontend();
+  if (!staticRoot) {
+    console.warn('[SIDEP] No se encontró el build del frontend; solo API disponible.');
+    return;
+  }
+
+  app.use(express.static(staticRoot, { index: false, maxAge: '1h' }));
+  app.get(/^(?!\/api(\/|$)).*/, (_req, res) => {
+    res.sendFile(path.join(staticRoot, 'index.html'));
+  });
+  console.log(`[SIDEP] Frontend público servido desde ${staticRoot}`);
+}
+
+configurarFrontendEstatico();
 
 // Exportamos 'app' pero NO lo encendemos aquí
 app.use(errorHandler);

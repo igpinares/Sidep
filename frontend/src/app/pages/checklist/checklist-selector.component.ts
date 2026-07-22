@@ -3,7 +3,7 @@ import { Component, HostListener, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { exportarExcelSidep } from '../../utils/excel-export.util';
 import { Router, RouterLink } from '@angular/router';
-import { catchError, of } from 'rxjs';
+import { catchError, forkJoin, of } from 'rxjs';
 import type { ChecklistRegistroDto, ChecklistResumenUnidadDto, EstadoChecklist } from '../../models/checklist.dto';
 import { ChecklistsService } from '../../services/checklists.service';
 import { PdfExportService } from '../../services/pdf-export.service';
@@ -137,23 +137,20 @@ export class ChecklistSelectorComponent implements OnInit {
       return;
     }
     this.historialLoading = true;
-    const cargar = () => {
-      this.checklistsApi.historialGeneralAgrupado(this.unidades).subscribe({
-        next: (responses) => {
-          this.historialesPorUnidad = responses.map((r) => r ?? []);
-          this.historialLoading = false;
-        },
-        error: () => {
-          this.historialesPorUnidad = [];
-          this.historialLoading = false;
-        },
-      });
-    };
-    if (typeof requestIdleCallback === 'function') {
-      requestIdleCallback(() => cargar(), { timeout: 2000 });
-    } else {
-      setTimeout(cargar, 0);
-    }
+    forkJoin(
+      this.unidades.map((unidad) =>
+        this.checklistsApi.historialCompletoUnidad(unidad.unidad).pipe(catchError(() => of([]))),
+      ),
+    ).subscribe({
+      next: (responses) => {
+        this.historialesPorUnidad = responses.map((r) => r ?? []);
+        this.historialLoading = false;
+      },
+      error: () => {
+        this.historialesPorUnidad = [];
+        this.historialLoading = false;
+      },
+    });
   }
 
   historialGeneral(): Array<ChecklistRegistroDto & { unidad: string; nombreUnidad: string }> {

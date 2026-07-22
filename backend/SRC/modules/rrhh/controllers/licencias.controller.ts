@@ -1,7 +1,5 @@
 import { Request, Response } from 'express';
 import * as licenciasService from '../services/licencias.service';
-import { enviarErrorJson } from '../../../utils/api-response.util';
-import { mensajeErrorCliente, statusErrorCliente } from '../../../utils/prisma-error.util';
 
 // ─── 1. GET /api/licencias/mis — Licencias propias ──────────────────
 export const getMisLicencias = async (req: Request, res: Response) => {
@@ -13,7 +11,7 @@ export const getMisLicencias = async (req: Request, res: Response) => {
     return res.status(200).json(list);
   } catch (error: any) {
     console.error('🔥 ERROR EN GET MIS LICENCIAS:', error);
-    return enviarErrorJson(res, statusErrorCliente(error, 500), mensajeErrorCliente(error, 'Error al obtener licencias'));
+    return res.status(500).json({ success: false, error: error.message || 'Error al obtener licencias' });
   }
 };
 
@@ -43,7 +41,7 @@ export const postLicencia = async (req: Request, res: Response) => {
     return res.status(201).json(nueva);
   } catch (error: any) {
     console.error('🔥 ERROR EN CREAR LICENCIA:', error);
-    return enviarErrorJson(res, statusErrorCliente(error, 400), mensajeErrorCliente(error, 'Error al crear licencia'));
+    return res.status(400).json({ success: false, error: error.message || 'Error al crear licencia' });
   }
 };
 
@@ -60,7 +58,7 @@ export const patchLicencia = async (req: Request, res: Response) => {
     return res.status(200).json(actualizada);
   } catch (error: any) {
     console.error('🔥 ERROR EN EDITAR LICENCIA:', error);
-    return enviarErrorJson(res, statusErrorCliente(error, 400), mensajeErrorCliente(error, 'Error al editar licencia'));
+    return res.status(400).json({ success: false, error: error.message || 'Error al editar licencia' });
   }
 };
 
@@ -72,7 +70,7 @@ export const getLicencias = async (req: Request, res: Response) => {
     return res.status(200).json(list);
   } catch (error: any) {
     console.error('🔥 ERROR EN GET LICENCIAS GESTION:', error);
-    return enviarErrorJson(res, statusErrorCliente(error, 500), mensajeErrorCliente(error, 'Error al obtener licencias'));
+    return res.status(500).json({ success: false, error: error.message || 'Error al obtener licencias' });
   }
 };
 
@@ -98,7 +96,7 @@ export const patchEstado = async (req: Request, res: Response) => {
     return res.status(200).json(actualizada);
   } catch (error: any) {
     console.error('🔥 ERROR EN CAMBIAR ESTADO LICENCIA:', error);
-    return enviarErrorJson(res, statusErrorCliente(error, 400), mensajeErrorCliente(error, 'Error al cambiar estado'));
+    return res.status(400).json({ success: false, error: error.message || 'Error al cambiar estado' });
   }
 };
 
@@ -110,7 +108,7 @@ export const getLicenciasActivas = async (req: Request, res: Response) => {
     return res.status(200).json(list);
   } catch (error: any) {
     console.error('🔥 ERROR EN GET LICENCIAS ACTIVAS:', error);
-    return enviarErrorJson(res, statusErrorCliente(error, 500), mensajeErrorCliente(error, 'Error al obtener licencias activas'));
+    return res.status(500).json({ success: false, error: error.message || 'Error al obtener licencias activas' });
   }
 };
 
@@ -122,6 +120,6 @@ export const getResumen = async (req: Request, res: Response) => {
     return res.status(200).json(resumen);
   } catch (error: any) {
     console.error('🔥 ERROR EN GET RESUMEN LICENCIAS:', error);
-    return enviarErrorJson(res, statusErrorCliente(error, 500), mensajeErrorCliente(error, 'Error al obtener resumen'));
+    return res.status(500).json({ success: false, error: error.message || 'Error al obtener resumen' });
   }
 };

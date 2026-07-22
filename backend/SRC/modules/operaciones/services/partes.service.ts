@@ -8,6 +8,7 @@ import {
   evaluarCarroDisponibleParaParte,
 } from '../../../utils/parte-disponibilidad.util';
 import { puedeEditarParteCompletado } from '../../../utils/parte-edicion-roles.util';
+import { notificarNuevaEmergencia } from '../../notificaciones/notificaciones-scheduler.service';
 
 type DbClient = Omit<PrismaClient, '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'>;
 
@@ -90,9 +91,7 @@ function mapearPacientesDto(
   return (pacientes ?? []).map((pac, idx) => {
     const metaPac =
       metaPacientes[idx] ?? metaPacientes.find((m) => String(m.nombre ?? '') === pac.nombre);
-    const edadRaw = pac.edad ?? metaPac?.edad;
-    const edadNum =
-      edadRaw != null && edadRaw !== '' && Number.isFinite(Number(edadRaw)) ? Number(edadRaw) : null;
+    const edadRaw = metaPac?.edad;
     return {
       id: pac.id,
       nombre: pac.nombre,
@@ -100,7 +99,7 @@ function mapearPacientesDto(
       rutPaciente: pac.rutPaciente,
       triage: codigoTriagePaciente(pac.triage),
       triageId: pac.triageId,
-      edad: edadNum,
+      edad: edadRaw != null && edadRaw !== '' ? Number(edadRaw) : null,
     };
   });
 }
@@ -668,17 +667,11 @@ async function prepararFilasPacientes(
     const nombre = String(pac.nombre || '').trim();
     if (!nombre) continue;
     const triageId = await resolverTriageId(String(pac.triage || 'VERDE'));
-    const edadRaw = pac.edad;
-    const edad =
-      edadRaw != null && edadRaw !== '' && Number.isFinite(Number(edadRaw))
-        ? Math.round(Number(edadRaw))
-        : null;
     data.push({
       id: uuidv4(),
       parteId,
       nombre,
       rutPaciente: pac.rut ? String(pac.rut) : null,
-      edad,
       triageId,
     });
   }
@@ -749,7 +742,17 @@ export const crearParteConRelaciones = async (data: Record<string, unknown>) => 
     await sincronizarPacientes(tx, parteId, filasPacientes);
   }, OPCIONES_TRANSACCION);
 
-  return obtenerPorId(parteId);
+  const creado = await obtenerPorId(parteId);
+  const estadoCodigo = String(data.estado || creado?.estado || '').trim().toUpperCase();
+  if (estadoCodigo && estadoCodigo !== 'PENDIENTE' && estadoCodigo !== 'BORRADOR') {
+    void notificarNuevaEmergencia({
+      correlativo: creado?.correlativo ?? correlativo,
+      direccion: creado?.direccion ?? String(data.direccion || ''),
+      claveEmergencia: creado?.claveEmergencia ?? String(data.claveEmergencia || ''),
+    }).catch(() => undefined);
+  }
+
+  return creado;
 };
 
 export const obtenerTodos = async () => {
@@ -757,37 +760,8 @@ export const obtenerTodos = async () => {
     where: whereExcluirAnulados,
     include: parteInclude,
     orderBy: { fechaEmergencia: 'desc' },
-    take: 500,
   });
   return partes.map((p) => mapParteToDto(p));
-};
-
-export const obtenerMuestraAsistencia = async (excluirId: string, limite = 30) => {
-  const take = Math.min(100, Math.max(1, Number(limite) || 30));
-  const partes = await prisma.parteEmergencia.findMany({
-    where: {
-      ...whereExcluirAnulados,
-      NOT: { id: excluirId },
-    },
-    orderBy: { fechaEmergencia: 'desc' },
-    take,
-    select: { id: true, metadata: true },
-  });
-
-  return partes.map((p) => {
-    const meta = parseMetadata(p.metadata);
-    const asistencia =
-      meta?.asistencia && typeof meta.asistencia === 'object'
-        ? (meta.asistencia as Record<string, unknown>)
-        : {};
-    const raw = asistencia.asistenciaTotal;
-    const asistenciaTotal =
-      typeof raw === 'string' || typeof raw === 'number' ? String(raw) : undefined;
-    return {
-      id: p.id,
-      metadata: asistenciaTotal ? { asistencia: { asistenciaTotal } } : {},
-    };
-  });
 };
 
 export const obtenerPorId = async (id: string) => {

@@ -4,8 +4,6 @@ import { catchError, forkJoin, map, Observable, of } from 'rxjs';
 import type { ChecklistEjecucionDTO } from '../models/checklist.dto';
 import type { DashboardResumenDto } from '../models/dashboard.dto';
 import type {
-  AccesosSensiblesFiltrosDto,
-  AccesosSensiblesPaginaDto,
   AuditoriaChecklistFilaDto,
   AuditoriaFiltrosDto,
   AuditoriaHallazgoDto,
@@ -45,19 +43,6 @@ export class AuditoriaService {
     if (filtros.hasta?.trim()) params = params.set('hasta', filtros.hasta.trim());
 
     return this.http.get<AuditoriaPaginaDto>('/api/auditoria', { params });
-  }
-
-  listarAccesosSensibles(filtros: AccesosSensiblesFiltrosDto = {}): Observable<AccesosSensiblesPaginaDto> {
-    let params = new HttpParams()
-      .set('page', String(filtros.page ?? 1))
-      .set('pageSize', String(filtros.pageSize ?? 20));
-
-    if (filtros.rut?.trim()) params = params.set('rut', filtros.rut.trim());
-    if (filtros.tipoDato?.trim()) params = params.set('tipoDato', filtros.tipoDato.trim());
-    if (filtros.desde?.trim()) params = params.set('desde', filtros.desde.trim());
-    if (filtros.hasta?.trim()) params = params.set('hasta', filtros.hasta.trim());
-
-    return this.http.get<AccesosSensiblesPaginaDto>('/api/auditoria/accesos-sensibles', { params });
   }
 
   obtenerResumenDashboard(anio = new Date().getFullYear()): Observable<DashboardResumenDto | null> {

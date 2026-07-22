@@ -1,6 +1,6 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
-import { Observable, catchError, map, of, shareReplay, tap } from 'rxjs';
+import { Observable, catchError, of, map } from 'rxjs';
 import type {
   CarroHistorialGeneralFila,
   CarroRegistroHistorialDto,
@@ -12,9 +12,6 @@ import { apiUrl } from '../utils/api-url.util';
 export class CarrosService {
   private readonly http = inject(HttpClient);
   private demoHistorialId = 1;
-  private listarCache$?: Observable<CarroDto[]>;
-  private static readonly LISTAR_TTL_MS = 300_000;
-  private listarCacheAt = 0;
 
   private snapshotHistorial(c: CarroDto): CarroRegistroHistorialDto {
     return {
@@ -138,22 +135,10 @@ export class CarrosService {
     }
   ];
 
-  listar(force = false): Observable<CarroDto[]> {
-    const vigente =
-      !force && this.listarCache$ != null && Date.now() - this.listarCacheAt < CarrosService.LISTAR_TTL_MS;
-    if (!vigente) {
-      this.listarCacheAt = Date.now();
-      this.listarCache$ = this.http.get<{ success: boolean; data: CarroDto[] }>(apiUrl('logistica', 'carros')).pipe(
-        map((res) => res.data ?? []),
-        shareReplay({ bufferSize: 1, refCount: false }),
-      );
-    }
-    return this.listarCache$!;
-  }
-
-  invalidarListado(): void {
-    this.listarCache$ = undefined;
-    this.listarCacheAt = 0;
+  listar(): Observable<CarroDto[]> {
+    return this.http.get<{ success: boolean; data: CarroDto[] }>(apiUrl('logistica', 'carros')).pipe(
+      map((res) => res.data ?? []),
+    );
   }
 
   private demoCarrosActivos(): CarroDto[] {
@@ -246,7 +231,6 @@ export class CarrosService {
   actualizar(id: string | number, payload: Partial<CarroDto>): Observable<CarroDto> {
     return this.http.patch<{ success: boolean; data: CarroDto }>(apiUrl('logistica', 'carros', String(id)), payload).pipe(
       map((res) => res.data),
-      tap(() => this.invalidarListado()),
       catchError(() => {
         const idx = this.demoCarros.findIndex((c) => String(c.id) === String(id));
         if (idx >= 0) {
@@ -313,6 +297,6 @@ export class CarrosService {
       estadoOperativo,
       motivo: opts.motivo,
       fechaEfectiva: opts.fechaEfectiva,
-    }).pipe(tap(() => this.invalidarListado()));
+    });
   }
 }

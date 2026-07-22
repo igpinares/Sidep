@@ -14,6 +14,5 @@ export class AuditoriaShellComponent {
     { path: 'checklists', label: 'Checklists', icon: 'clipboard-check' },
     { path: 'usuarios', label: 'Usuarios', icon: 'users' },
     { path: 'log', label: 'Trazabilidad', icon: 'history' },
-    { path: 'datos-sensibles', label: 'Datos sensibles', icon: 'shield-alert' },
   ];
 }

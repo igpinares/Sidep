@@ -1,7 +1,7 @@
 import { inject, Injectable } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable, forkJoin, of, throwError } from 'rxjs';
-import { map, catchError, switchMap, shareReplay, tap } from 'rxjs/operators';
+import { map, catchError, switchMap } from 'rxjs/operators';
 import { apiUrl } from '../utils/api-url.util';
 import {
   ChecklistPlantillaDTO,
@@ -166,26 +166,13 @@ export class ChecklistsService {
         if (carros.length === 0) {
           return of([]);
         }
-        return this.getHistorial(undefined, 'UNIDAD').pipe(
-          map((res) => {
-            const porCarro = new Map<string, ChecklistEjecucionDTO[]>();
-            for (const e of res.data ?? []) {
-              const id = String(e.entidadId);
-              const lista = porCarro.get(id) ?? [];
-              lista.push(e);
-              porCarro.set(id, lista);
-            }
-            for (const lista of porCarro.values()) {
-              lista.sort(
-                (a, b) =>
-                  new Date(b.fechaRevision).getTime() - new Date(a.fechaRevision).getTime(),
-              );
-            }
-            return carros.map((carro) =>
-              this.mapResumenUnidad(carro, porCarro.get(String(carro.id)) ?? []),
-            );
-          }),
-          catchError(() => of(carros.map((c) => this.mapResumenUnidad(c, [])))),
+        return forkJoin(
+          carros.map((carro) =>
+            this.getHistorial(String(carro.id), 'UNIDAD').pipe(
+              map((res) => this.mapResumenUnidad(carro, res.data ?? [])),
+              catchError(() => of(this.mapResumenUnidad(carro, []))),
+            ),
+          ),
         );
       }),
       catchError(() => of([])),
@@ -207,36 +194,6 @@ export class ChecklistsService {
         );
       }),
       catchError(() => of([])),
-    );
-  }
-
-  /** Historial de todos los tipos agrupado por nomenclatura (reutiliza caché de getHistorial). */
-  historialGeneralAgrupado(unidades: ChecklistResumenUnidadDto[]): Observable<ChecklistRegistroDto[][]> {
-    if (unidades.length === 0) {
-      return of([]);
-    }
-    return forkJoin({
-      carros: this.carrosApi.listar(),
-      historial: this.getHistorial(),
-    }).pipe(
-      map(({ carros, historial }) => {
-        const carroById = new Map(carros.map((c) => [String(c.id), c]));
-        const bucket = new Map<string, ChecklistRegistroDto[]>();
-        for (const u of unidades) {
-          bucket.set(u.unidad, []);
-        }
-        for (const e of historial.data ?? []) {
-          const carro = carroById.get(String(e.entidadId));
-          if (!carro) continue;
-          const reg = this.mapEjecucionToRegistro(e, carro);
-          if (!reg) continue;
-          const nom = carro.nomenclatura;
-          if (!bucket.has(nom)) bucket.set(nom, []);
-          bucket.get(nom)!.push(reg);
-        }
-        return unidades.map((u) => bucket.get(u.unidad) ?? []);
-      }),
-      catchError(() => of(unidades.map(() => []))),
     );
   }
 
@@ -428,46 +385,26 @@ export class ChecklistsService {
     estadoChecklist: EstadoChecklist,
     opts: { motivo: string; fechaEfectiva: string },
   ): Observable<unknown> {
-    return this.http
-      .patch<{ success: boolean; data: unknown }>(`${this.apiUrl}/ejecucion/${id}/estado`, {
-        estadoChecklist,
-        motivo: opts.motivo,
-        fechaEfectiva: opts.fechaEfectiva,
-      })
-      .pipe(tap(() => this.invalidarHistorialCache()));
-  }
-
-  registrarEjecucion(data: RegistrarChecklistDTO): Observable<{ success: boolean; data: ChecklistEjecucionDTO }> {
-    return this.http.post<{ success: boolean; data: ChecklistEjecucionDTO }>(`${this.apiUrl}/ejecucion`, data).pipe(
-      tap(() => this.invalidarHistorialCache()),
+    return this.http.patch<{ success: boolean; data: unknown }>(
+      `${this.apiUrl}/ejecucion/${id}/estado`,
+      { estadoChecklist, motivo: opts.motivo, fechaEfectiva: opts.fechaEfectiva },
     );
   }
 
-  private historialCache = new Map<string, Observable<{ success: boolean; data: ChecklistEjecucionDTO[] }>>();
+  registrarEjecucion(data: RegistrarChecklistDTO): Observable<{ success: boolean; data: ChecklistEjecucionDTO }> {
+    return this.http.post<{ success: boolean; data: ChecklistEjecucionDTO }>(`${this.apiUrl}/ejecucion`, data);
+  }
 
   getHistorial(
     carroId?: string,
     entidadTipo?: 'CARRO' | 'UNIDAD' | 'ERA' | 'TRAUMA',
   ): Observable<{ success: boolean; data: ChecklistEjecucionDTO[] }> {
-    const clave = `${carroId ?? '*'}|${entidadTipo ?? '*'}`;
-    const cached = this.historialCache.get(clave);
-    if (cached) return cached;
-
     let params = new HttpParams().set('excluirBorradores', '1');
     if (carroId) params = params.set('carroId', carroId);
     if (entidadTipo) params = params.set('entidadTipo', entidadTipo);
-    const req$ = this.http
+    return this.http
       .get<{ success: boolean; data: ChecklistEjecucionDTO[] }>(`${this.apiUrl}/historial`, { params })
-      .pipe(
-        catchError(() => of({ success: true, data: [] as ChecklistEjecucionDTO[] })),
-        shareReplay({ bufferSize: 1, refCount: false }),
-      );
-    this.historialCache.set(clave, req$);
-    return req$;
-  }
-
-  invalidarHistorialCache(): void {
-    this.historialCache.clear();
+      .pipe(catchError(() => of({ success: true, data: [] })));
   }
 
   getDetalleEjecucion(id: string): Observable<{ success: boolean; data: ChecklistEjecucionDTO }> {

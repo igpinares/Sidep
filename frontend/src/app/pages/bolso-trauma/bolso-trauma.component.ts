@@ -1,8 +1,8 @@
 import { CommonModule } from '@angular/common';
-import { Component, HostListener, OnInit, inject } from '@angular/core';
+import { Component, HostListener, OnDestroy, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
-import { catchError, map, of, switchMap } from 'rxjs';
+import { NavigationEnd, Router, RouterLink } from '@angular/router';
+import { catchError, filter, map, of, Subscription, switchMap } from 'rxjs';
 import type {
   BolsoTraumaHistorialDto,
   BolsoTraumaRegistroDto,
@@ -28,12 +28,13 @@ import { exportarExcelSidep } from '../../utils/excel-export.util';
   imports: [CommonModule, FormsModule, RouterLink, SidepIconsModule, SidEmptyStateComponent, SidDateInputComponent],
   templateUrl: './bolso-trauma.component.html',
 })
-export class BolsoTraumaComponent implements OnInit {
+export class BolsoTraumaComponent implements OnInit, OnDestroy {
   private readonly bolsosApi = inject(BolsosTraumaService);
   private readonly carrosApi = inject(CarrosService);
   private readonly pdfExport = inject(PdfExportService);
   private readonly router = inject(Router);
   readonly catalogoEmergencias = inject(CatalogoTiposEmergenciaService);
+  private navSub: Subscription | null = null;
 
   private readonly imagenFallbackCarro =
     'https://images.unsplash.com/photo-1588662880295-13d2b28127c6?w=1080&q=80&fm=jpg';
@@ -76,12 +77,19 @@ export class BolsoTraumaComponent implements OnInit {
   ngOnInit(): void {
     this.cargarUnidades();
     this.cargarHistorial();
+    this.navSub = this.router.events
+      .pipe(filter((ev): ev is NavigationEnd => ev instanceof NavigationEnd))
+      .subscribe((ev) => {
+        const path = ev.urlAfterRedirects.split('?')[0]?.replace(/\/$/, '') ?? '';
+        if (path === '/bolso-trauma') {
+          this.cargarUnidades();
+          this.cargarHistorial();
+        }
+      });
   }
 
-  /** Recarga manual desde la UI si el usuario lo necesita. */
-  refrescarVista(): void {
-    this.cargarUnidades();
-    this.cargarHistorial();
+  ngOnDestroy(): void {
+    this.navSub?.unsubscribe();
   }
 
   private cargarUnidades(): void {

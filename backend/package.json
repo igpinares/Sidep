@@ -5,15 +5,15 @@
   "main": "index.js",
   "scripts": {
     "dev": "nodemon --exec ts-node index.ts",
-    "build": "tsc --noEmit",
-    "test": "vitest run",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node -r dotenv/config dist/index.js",
     "prisma:generate": "node -r dotenv/config node_modules/prisma/build/index.js generate",
     "prisma:migrate": "node -r dotenv/config node_modules/prisma/build/index.js migrate dev",
     "prisma:migrate:deploy": "node -r dotenv/config node_modules/prisma/build/index.js migrate deploy",
-    "retencion": "ts-node -r dotenv/config scripts/retencion-datos.ts",
-    "exportar-anual": "ts-node -r dotenv/config scripts/exportar-archivo-anual.ts",
-    "backfill-edad": "ts-node -r dotenv/config scripts/backfill-edad-pacientes.ts",
-    "seed:demo": "ts-node -r dotenv/config scripts/seed-demo-usuario.ts"
+    "import:inventario": "npx ts-node scripts/import-inventario-santa-juana.ts"
+  },
+  "engines": {
+    "node": ">=20"
   },
   "keywords": [],
   "author": "",
@@ -43,14 +43,11 @@
     "@types/multer": "^2.1.0",
     "@types/node": "^25.5.2",
     "@types/nodemailer": "^8.0.1",
-    "@types/supertest": "^6.0.3",
     "@types/uuid": "^10.0.0",
     "nodemon": "^3.1.14",
     "prisma": "^5.22.0",
-    "supertest": "^7.2.2",
     "ts-node": "^10.9.2",
-    "typescript": "^6.0.2",
-    "vitest": "^3.2.7"
+    "typescript": "^6.0.2"
   },
   "prisma": {
     "schema": "SRC/prisma/schema.prisma",

@@ -4,7 +4,6 @@ import {
   obtenerPartes,
   obtenerPagina,
   obtenerMetricas,
-  obtenerMuestraAsistencia,
   obtenerPartePorId,
   actualizarParte,
   anularParte,
@@ -20,7 +19,6 @@ const rolesOperacionPartes = requireRoles('ADMIN', 'CAPITAN', 'TENIENTE', 'VOLUN
 
 router.get('/pagina', obtenerPagina);
 router.get('/metricas', obtenerMetricas);
-router.get('/muestra-asistencia', obtenerMuestraAsistencia);
 router.get('/', obtenerPartes);
 router.post('/', rolesOperacionPartes, validate(crearParteDto), crearParte);
 router.get('/:id', obtenerPartePorId);

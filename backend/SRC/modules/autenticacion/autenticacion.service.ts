@@ -1,7 +1,7 @@
 import prisma from '../../prisma'; // Asegúrate que esta ruta importe tu cliente de prisma
 import { hashPassword, comparePassword } from '../../utils/security/hash';
 import { validarRut, normalizarRut, formatearRutDesdeNormalizado } from '../../utils/rut.util';
-import { emitirParTokens } from './token-sesion.service';
+import { generateToken } from '../../utils/security/jwt';
 import { withDbRetry } from '../../utils/db-retry.util';
 import {
     CODIGO_ACCESO_USUARIO_INACTIVO,
@@ -74,7 +74,7 @@ export const loginUsuario = async (rut: string, password: string) => {
         throw err;
     }
 
-    const tokens = await emitirParTokens(usuario.rut);
+    const token = generateToken({ rut: usuario.rut });
 
-    return { token: tokens.accessToken, refreshToken: tokens.refreshToken, usuario };
+    return { token, usuario };
 };

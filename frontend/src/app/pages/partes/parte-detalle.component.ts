@@ -65,7 +65,7 @@ export class ParteDetalleComponent implements OnInit, ComponenteConEdicionPendie
     switchMap((id) =>
       forkJoin({
         parte: this.partesApi.obtener(String(id)),
-        lista: this.partesApi.muestraAsistencia(String(id), 30).pipe(catchError(() => of([] as any[]))),
+        lista: this.partesApi.listar().pipe(catchError(() => of([] as any[]))),
       }).pipe(
         map(
           ({ parte, lista }): DetalleVm => ({

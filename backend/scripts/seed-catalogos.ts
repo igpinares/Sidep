@@ -4,7 +4,6 @@
  */
 import { randomUUID } from 'crypto';
 import prisma from '../SRC/prisma';
-import { sembrarUsuarioDemo } from './seed-demo-usuario';
 
 async function upsertCatalogo(
   tabla: 'catalogoEstadoLicencia' | 'catalogoEstadoVoluntario' | 'catalogoTipoVoluntario' | 'catalogoCargoOficialidad' | 'catalogoGrupoSanguineo' | 'catalogoEstadoParte' | 'catalogoClaveEmergencia' | 'catalogoBolso' | 'catalogoTriage' | 'rolUsuario',
@@ -190,9 +189,6 @@ async function main() {
   }
 
   console.log('Catálogos listos.');
-
-  await sembrarUsuarioDemo();
-  console.log('Usuario demo listo (12.345.678-5 / SidepDemo2026!).');
 }
 
 main()

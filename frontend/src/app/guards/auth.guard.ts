@@ -3,29 +3,6 @@ import { CanActivateFn, Router } from '@angular/router';
 import { map } from 'rxjs';
 import { AuthService } from '../services/auth.service';
 
-function resolverAccesoSesion(
-  auth: AuthService,
-  router: Router,
-  stateUrl: string,
-): true | ReturnType<Router['createUrlTree']> {
-  const u = auth.usuarioActual;
-  if (!u) {
-    return router.createUrlTree(['/login']);
-  }
-  if (u.activo === false) {
-    auth.cerrarSesionPorAccesoBloqueado('Tu acceso a SIDEP está restringido.');
-    return router.createUrlTree(['/login']);
-  }
-  const enCambio = stateUrl.includes('cambiar-password-inicial');
-  if (u.requiereCambioPassword === true && !enCambio) {
-    return router.createUrlTree(['/cambiar-password-inicial']);
-  }
-  if (!u.requiereCambioPassword && enCambio) {
-    return router.createUrlTree(['/']);
-  }
-  return true;
-}
-
 /** Solo usuarios con sesión válida; fuerza cambio de password provisional si aplica. */
 export const authGuard: CanActivateFn = (_route, state) => {
   const auth = inject(AuthService);
@@ -33,18 +10,23 @@ export const authGuard: CanActivateFn = (_route, state) => {
   if (!auth.isAutenticado()) {
     return router.createUrlTree(['/login']);
   }
-
-  if (auth.usuarioActual) {
-    const res = resolverAccesoSesion(auth, router, state.url);
-    return res === true ? true : res;
-  }
-
   return auth.cargarSesion().pipe(
     map((u) => {
       if (!u) {
         return router.createUrlTree(['/login']);
       }
-      return resolverAccesoSesion(auth, router, state.url);
+      if (u.activo === false) {
+        auth.cerrarSesionPorAccesoBloqueado('Tu acceso a SIDEP está restringido.');
+        return router.createUrlTree(['/login']);
+      }
+      const enCambio = state.url.includes('cambiar-password-inicial');
+      if (u.requiereCambioPassword === true && !enCambio) {
+        return router.createUrlTree(['/cambiar-password-inicial']);
+      }
+      if (!u.requiereCambioPassword && enCambio) {
+        return router.createUrlTree(['/']);
+      }
+      return true;
     }),
   );
 };

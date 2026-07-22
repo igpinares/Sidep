@@ -58,9 +58,6 @@ export class AuthService {
     return this.http.post<any>('/api/auth/login', { rut, password }).pipe(
       tap((resp) => {
         this.storage.setToken(resp.data.token);
-        if (resp.data.refreshToken) {
-          this.storage.setRefreshToken(resp.data.refreshToken);
-        }
       }),
       map((resp) => mapLoginUsuarioASesion(resp.data.usuario)),
       tap((user) => {

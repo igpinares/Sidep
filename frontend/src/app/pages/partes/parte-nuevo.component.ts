@@ -27,7 +27,6 @@ import { formatearFechaBorradorLocal, manejarErrorGuardadoConBorradorLocal } fro
 import { BorradorLocalService } from '../../services/borrador-local.service';
 import { ConfirmDialogService } from '../../services/confirm-dialog.service';
 import { AuthService } from '../../services/auth.service';
-import { RouteReuseControlService } from '../../services/route-reuse-control.service';
 import { puedeEditarParteCompletado } from '../../utils/parte-edicion-roles.util';
 import { crearControlEdicionPendiente } from '../../utils/edicion-pendiente.util';
 import type { ComponenteConEdicionPendiente } from '../../guards/edicion-pendiente.guard';
@@ -83,7 +82,6 @@ export class ParteNuevoComponent implements OnInit, ComponenteConEdicionPendient
   private readonly borradorLocal = inject(BorradorLocalService);
   private readonly confirmDialog = inject(ConfirmDialogService);
   private readonly auth = inject(AuthService);
-  private readonly routeReuse = inject(RouteReuseControlService);
   private readonly cdr = inject(ChangeDetectorRef);
   readonly catalogoEmergencias = inject(CatalogoTiposEmergenciaService);
 
@@ -247,8 +245,8 @@ export class ParteNuevoComponent implements OnInit, ComponenteConEdicionPendient
 
     forkJoin({
       carros: this.carrosApi.listar().pipe(catchError(() => of([]))),
-      usuarios: this.usuariosApi.selectorObac().pipe(
-        catchError(() => this.usuariosApi.listar().pipe(catchError(() => of([] as UsuarioListaDto[])))),
+      usuarios: this.usuariosApi.listar().pipe(
+        catchError(() => this.usuariosApi.selectorObac().pipe(catchError(() => of([] as UsuarioListaDto[])))),
       ),
       licencias: this.licenciasApi.listarActivas(this.fechaDia).pipe(catchError(() => of([]))),
       parteEdicion:
@@ -281,7 +279,7 @@ export class ParteNuevoComponent implements OnInit, ComponenteConEdicionPendient
           if (estado === 'COMPLETADO' && !puedeEditarParteCompletado(this.auth.usuarioActual?.rol)) {
             this.error = 'Solo capitán, tenientes o administrador pueden editar un parte completado.';
             this.toast.advertencia(this.error);
-            this.volverAlListadoPartes();
+            void this.router.navigate(['/partes']);
             this.loading = false;
             return;
           }
@@ -1074,12 +1072,6 @@ export class ParteNuevoComponent implements OnInit, ComponenteConEdicionPendient
     this.materialUtilizado = vals.join(', ');
   }
 
-  private volverAlListadoPartes(): void {
-    this.routeReuse.clearRoute('partes');
-    this.routeReuse.clearRoute('__dashboard__');
-    void this.router.navigate(['/partes']);
-  }
-
   private toDateInput(d: Date): string { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
   private toTimeInput(d: Date): string { return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; }
 
@@ -1457,7 +1449,7 @@ export class ParteNuevoComponent implements OnInit, ComponenteConEdicionPendient
           }
           this.controlEdicion.marcarLimpio();
           this.toast.exito(eraNuevo ? 'Borrador guardado.' : 'Borrador actualizado.');
-          this.volverAlListadoPartes();
+          void this.router.navigate(['/partes']);
         },
         onError: (err) => {
           if (
@@ -1555,7 +1547,7 @@ export class ParteNuevoComponent implements OnInit, ComponenteConEdicionPendient
           }
           this.controlEdicion.marcarLimpio();
           this.toast.exito(eraNuevo ? 'Parte guardado como pendiente.' : 'Parte actualizado como pendiente.');
-          this.volverAlListadoPartes();
+          void this.router.navigate(['/partes']);
         },
         onError: (err) => {
           if (
@@ -1684,7 +1676,7 @@ export class ParteNuevoComponent implements OnInit, ComponenteConEdicionPendient
           }
           this.controlEdicion.marcarLimpio();
           this.toast.exito(this.esEdicion ? 'Parte actualizado correctamente.' : 'Parte registrado correctamente.');
-          this.volverAlListadoPartes();
+          void this.router.navigate(['/partes']);
         },
         onError: (err) => {
           if (
